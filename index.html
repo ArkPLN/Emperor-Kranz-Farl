@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>帝国编年 · 纪年 2502</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%23140f0a'/%3E%3Cpath d='M4 17h16l-1.2-7.6-3.8 3.3L12 6l-3 6.7-3.8-3.3L4 17Z' fill='%23c8a55b'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ───────────── 图标精灵 ───────────── -->
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-crown" viewBox="0 0 24 24">
+    <path d="M3.6 17.4h16.8l-1.3-8.1-4 3.4L12 5.6 8.9 12.7 4.9 9.3 3.6 17.4Z"/>
+    <path d="M6.2 20.4h11.6"/>
+  </symbol>
+  <symbol id="i-coin" viewBox="0 0 24 24">
+    <ellipse cx="12" cy="7" rx="6.4" ry="2.7"/>
+    <path d="M5.6 7v4.3c0 1.5 2.9 2.7 6.4 2.7s6.4-1.2 6.4-2.7V7"/>
+    <path d="M5.6 11.3V16c0 1.5 2.9 2.7 6.4 2.7s6.4-1.2 6.4-2.7v-4.7"/>
+  </symbol>
+  <symbol id="i-sword" viewBox="0 0 24 24">
+    <path d="M4.2 4.2 12 12M19.8 4.2 12 12"/>
+    <path d="M6.6 15.6 3.4 18.8l1.8 1.8 3.2-3.2M17.4 15.6l3.2 3.2-1.8 1.8-3.2-3.2"/>
+    <path d="M12 12v3.4"/>
+  </symbol>
+  <symbol id="i-scroll" viewBox="0 0 24 24">
+    <path d="M7.2 3.6h9.2A2.3 2.3 0 0 1 18.7 6v14.4H7.2A2.4 2.4 0 0 1 4.8 18V6a2.4 2.4 0 0 1 2.4-2.4Z"/>
+    <path d="M8.4 8.2h6.6M8.4 12h6.6M8.4 15.8h4"/>
+  </symbol>
+  <symbol id="i-tower" viewBox="0 0 24 24">
+    <path d="M6.2 20.4V9.2L12 5l5.8 4.2v11.2"/>
+    <path d="M6.2 12.8h11.6M9.8 20.4v-4.6h4.4v4.6"/>
+    <path d="M12 8.6v1.4"/>
+  </symbol>
+  <symbol id="i-scales" viewBox="0 0 24 24">
+    <path d="M12 3.6v16.2M5.4 6.4h13.2M4.4 20.2h15.2"/>
+    <path d="M6.6 6.4 3 13.4h7.2L6.6 6.4ZM17.4 6.4 13.8 13.4H21l-3.6-7Z"/>
+  </symbol>
+  <symbol id="i-banner" viewBox="0 0 24 24">
+    <path d="M6 3.2v17.6"/>
+    <path d="M6 4.4h11.2L15 8.9l2.2 4.5H6"/>
+  </symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24">
+    <path d="m6 9.2 6 6 6-6"/>
+  </symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24">
+    <circle cx="11" cy="11" r="6.6"/><path d="M16 16l4.4 4.4M8 11h6M11 8v6"/>
+  </symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24">
+    <circle cx="11" cy="11" r="6.6"/><path d="M16 16l4.4 4.4M8 11h6"/>
+  </symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24">
+    <path d="M4.4 9.2V4.4h4.8M19.6 9.2V4.4h-4.8M4.4 14.8v4.8h4.8M19.6 14.8v4.8h-4.8"/>
+  </symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24">
+    <path d="M4.5 12h14M13 6.5 18.5 12 13 17.5"/>
+  </symbol>
+  <symbol id="i-close" viewBox="0 0 24 24">
+    <path d="M6.4 6.4 17.6 17.6M17.6 6.4 6.4 17.6"/>
+  </symbol>
+  <symbol id="i-search" viewBox="0 0 24 24">
+    <circle cx="10.8" cy="10.8" r="6.2"/>
+    <path d="m15.4 15.4 4.6 4.6"/>
+  </symbol>
+  <symbol id="i-term" viewBox="0 0 24 24">
+    <rect x="3.2" y="4.6" width="17.6" height="14.8" rx="1.6"/>
+    <path d="m7.4 9.6 2.6 2.4-2.6 2.4M12.6 14.6h4.2"/>
+  </symbol>
+</svg>
+
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-diamond" viewBox="0 0 8 8"><path d="M4 0 8 4 4 8 0 4Z"/></symbol>
+</svg>
+
+<div class="app">
+
+  <!-- ───────────── 顶部行动栏 ───────────── -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="crest"><svg><use href="#i-crown"/></svg></span>
+      <span class="brand__text">
+        <b>帝国编年</b>
+        <em>The Empire · Chronicle</em>
+      </span>
+    </div>
+
+    <nav class="actions" aria-label="行动栏">
+      <button class="action" type="button" data-action="decree">
+        <svg><use href="#i-scroll"/></svg><span>颁布诏令</span>
+      </button>
+      <button class="action" type="button" data-action="royal">
+        <svg><use href="#i-crown"/></svg><span>皇室行动</span>
+      </button>
+      <button class="action" type="button" data-action="army">
+        <svg><use href="#i-sword"/></svg><span>调拨军队</span>
+      </button>
+      <button class="action" type="button" data-action="envoy">
+        <svg><use href="#i-banner"/></svg><span>遣使列国</span>
+      </button>
+    </nav>
+
+    <div class="era">
+      <span class="era__dot"></span>
+      <span class="era__label">纪年</span>
+      <b id="era-year">2502</b>
+      <span class="era__unit">年</span>
+      <b id="era-month">1</b>
+      <span class="era__unit">月</span>
+    </div>
+  </header>
+
+  <main class="stage">
+
+    <!-- ───────────── 左：帝国状态 ───────────── -->
+    <aside class="panel panel--status" aria-labelledby="status-title">
+      <header class="panel__head">
+        <svg class="panel__icon"><use href="#i-scales"/></svg>
+        <h2 class="panel__title" id="status-title">帝国状态</h2>
+        <span class="panel__en">Status</span>
+      </header>
+
+      <div class="tier-legend" id="tier-legend" aria-hidden="true"><!-- app.js 渲染 --></div>
+
+      <div class="status-list" id="status-list"><!-- app.js 渲染 --></div>
+
+      <footer class="panel__foot panel__foot--note">
+        <span>点按条目查看详细修正</span>
+      </footer>
+    </aside>
+
+    <!-- ───────────── 中：舆图 ───────────── -->
+    <section class="map-frame" aria-label="帝国全境图">
+      <div class="map-viewport" id="map-viewport" tabindex="0"
+           role="region" aria-label="帝国全境图：可拖拽移动、滚轮缩放">
+        <div class="map-canvas" id="map-canvas">
+          <img class="map-img map-img--preview" src="assets/map-preview.jpg" alt="" aria-hidden="true" decoding="async">
+          <img class="map-img map-img--full" id="map-img" src="assets/map.jpg"
+               alt="纪年 2520 帝国全境地图" draggable="false" decoding="async" fetchpriority="high">
+        </div>
+
+        <div class="map-loading" id="map-loading">
+          <span class="spinner"></span>
+          <span>正在展开舆图…</span>
+        </div>
+
+        <div class="map-notices" id="map-notices" aria-live="polite"></div>
+
+        <div class="map-hint" id="map-hint">拖拽移动 · 滚轮缩放 · 双击放大</div>
+
+        <div class="map-tools" role="group" aria-label="缩放控制">
+          <button class="map-tool" type="button" data-zoom="out" title="缩小" aria-label="缩小">
+            <svg><use href="#i-minus"/></svg>
+          </button>
+          <span class="map-zoom" id="map-zoom">100%</span>
+          <button class="map-tool" type="button" data-zoom="in" title="放大" aria-label="放大">
+            <svg><use href="#i-plus"/></svg>
+          </button>
+          <span class="map-tools__sep"></span>
+          <button class="map-tool" type="button" data-zoom="fit" title="适应窗口" aria-label="适应窗口">
+            <svg><use href="#i-fit"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 颁布诏令：从上而下的覆盖页 -->
+      <section class="edicts" id="edicts" aria-label="颁布诏令" aria-hidden="true" inert>
+        <header class="edicts__head">
+          <div class="edicts__heading">
+            <p class="edicts__eyebrow">IMPERIAL DECREES</p>
+            <h2 class="edicts__title">颁布诏令</h2>
+            <p class="edicts__intro">满足显示条件的诏令会出现在此；满足颁布条件后方可颁布，并触发相应事件。</p>
+          </div>
+          <button class="edicts__close" id="edicts-close" type="button" aria-label="收起诏令页">
+            <svg><use href="#i-close"/></svg>
+          </button>
+        </header>
+        <div class="edicts__body" id="edicts-list"></div>
+      </section>
+      <!-- 遣使列国：从上而下的覆盖页 -->
+      <section class="edicts envoy" id="envoy" aria-label="遣使列国" aria-hidden="true" inert>
+        <header class="edicts__head">
+          <div class="edicts__heading">
+            <p class="edicts__eyebrow">DIPLOMATIC MISSIONS</p>
+            <h2 class="edicts__title">遣使列国</h2>
+            <p class="edicts__intro">每支使团可执行一个任务，初始 2 支；2 支都在外时无法继续派遣。耗时结束后触发外交事件，事件处理完使团恢复。</p>
+          </div>
+          <div class="envoy-token" id="envoy-token">
+            <span class="envoy-token__label">特派使团</span>
+            <b class="envoy-token__state" id="envoy-token-state">2/2</b>
+          </div>
+          <button class="edicts__close" id="envoy-close" type="button" aria-label="收起遣使页">
+            <svg><use href="#i-close"/></svg>
+          </button>
+        </header>
+        <div class="edicts__body" id="envoy-list"></div>
+      </section>
+
+      <!-- 皇室行动：从上而下的覆盖页 -->
+      <section class="edicts royal" id="royal" aria-label="皇室行动" aria-hidden="true" inert>
+        <header class="edicts__head">
+          <div class="edicts__heading">
+            <p class="edicts__eyebrow">ROYAL ACTIONS</p>
+            <h2 class="edicts__title">皇室行动</h2>
+            <p class="edicts__intro">每次行动消耗 1 点行动力；行动力上限 4，每 3 个月自动回复 1 点，与行动是否完成无关。耗时结束后触发关联事件。</p>
+          </div>
+          <div class="envoy-token" id="royal-token">
+            <span class="envoy-token__label">行动力</span>
+            <b class="envoy-token__state" id="royal-token-state">4/4</b>
+          </div>
+          <button class="edicts__close" id="royal-close" type="button" aria-label="收起皇室行动页">
+            <svg><use href="#i-close"/></svg>
+          </button>
+        </header>
+        <div class="edicts__body" id="royal-list"></div>
+      </section>
+
+      <!-- 调拨军队：从上而下的覆盖页 -->
+      <section class="edicts army" id="army" aria-label="调拨军队" aria-hidden="true" inert>
+        <header class="edicts__head">
+          <div class="edicts__heading">
+            <p class="edicts__eyebrow">IMPERIAL HOST</p>
+            <h2 class="edicts__title">调拨军队</h2>
+            <p class="edicts__intro">瑞克领军队的番号与编制；下方为各省省兵、魔法学院与工程学院的盟友军队。点选条目展开详情。</p>
+          </div>
+          <button class="edicts__close" id="army-close" type="button" aria-label="收起调拨军队页">
+            <svg><use href="#i-close"/></svg>
+          </button>
+        </header>
+        <div class="edicts__body army-body" id="army-body">
+          <section class="army-section">
+            <header class="army-section__head">
+              <h3>瑞克领军队</h3>
+              <span class="army-section__count" id="army-count">0 个番号</span>
+            </header>
+            <div class="army-units" id="army-units"></div>
+          </section>
+
+          <section class="army-section">
+            <header class="army-section__head">
+              <h3>盟友军队</h3>
+              <span class="army-section__count" id="ally-count">0 支部队</span>
+            </header>
+            <div class="ally-groups" id="ally-groups"></div>
+          </section>
+        </div>
+      </section>
+
+      <i class="orn orn--tl"></i><i class="orn orn--tr"></i>
+      <i class="orn orn--bl"></i><i class="orn orn--br"></i>
+    </section>
+
+    <!-- ───────────── 右：机构卡片 + 其它利益集团 ───────────── -->
+    <div class="rail rail--right">
+
+      <!-- 国务委员会 / 选帝侯委员会 / 各教派 -->
+      <div class="org-rail" id="org-list"><!-- app.js 渲染 --></div>
+
+      <aside class="panel panel--factions" aria-labelledby="factions-title">
+        <header class="panel__head">
+          <svg class="panel__icon"><use href="#i-banner"/></svg>
+          <h2 class="panel__title" id="factions-title">其它利益集团</h2>
+          <span class="panel__en">Other Factions</span>
+          <button class="org__toggle" id="factions-toggle" type="button"
+                  aria-expanded="false" aria-controls="faction-list" aria-label="展开其它利益集团">
+            <svg><use href="#i-chevron"/></svg>
+          </button>
+        </header>
+
+        <div class="panel__avg" id="factions-avg"><!-- app.js 渲染 --></div>
+
+        <div class="panel__fold" id="factions-fold" style="max-height: 0">
+          <div class="faction-list" id="faction-list"><!-- app.js 渲染 --></div>
+        </div>
+      </aside>
+
+      <aside class="turn-dock" aria-label="推进时间">
+        <div class="turn-meta">
+          <span class="turn-meta__round" id="turn-round">第 1 回合</span>
+          <span class="turn-meta__next" id="turn-next">下一月 · 2502 年 2 月</span>
+        </div>
+        <button class="advance" id="advance" type="button">
+          <span>推进时间</span>
+          <svg><use href="#i-arrow"/></svg>
+          <kbd class="advance__kbd">SPACE</kbd>
+        </button>
+      </aside>
+    </div>
+
+  </main>
+</div>
+
+<!-- 动议窗口 -->
+<dialog class="event-modal" id="motion-modal" aria-labelledby="mo-modal-title">
+  <div class="evm__frame">
+    <header class="evm__head">
+      <span class="evm__code" id="mo-modal-code">MOT1</span>
+      <h2 class="evm__title" id="mo-modal-title">动议</h2>
+      <button class="evm__close" id="mo-modal-close" type="button" aria-label="关闭动议">
+        <svg><use href="#i-close"/></svg>
+      </button>
+    </header>
+    <p class="evm__meta" id="mo-modal-meta"></p>
+    <p class="evm__text" id="mo-modal-text"></p>
+    <p class="evm__expiry" id="mo-modal-expiry"></p>
+    <div class="evm__options" id="mo-modal-options"></div>
+  </div>
+</dialog>
+<!-- 事件触发窗口 -->
+<dialog class="event-modal" id="event-modal" aria-labelledby="ev-modal-title">
+  <div class="evm__frame">
+    <header class="evm__head">
+      <span class="evm__code" id="ev-modal-code">EXEM1</span>
+      <h2 class="evm__title" id="ev-modal-title">事件</h2>
+      <button class="evm__close" id="ev-modal-close" type="button" aria-label="关闭事件">
+        <svg><use href="#i-close"/></svg>
+      </button>
+    </header>
+    <p class="evm__text" id="ev-modal-text"></p>
+    <div class="evm__options" id="ev-modal-options"></div>
+    <div class="evm__foot" id="ev-modal-foot" hidden>
+      <button class="evm__confirm" id="ev-modal-confirm" type="button">请选择选项</button>
+    </div>
+  </div>
+</dialog>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+<script src="content/ekf-content.js"></script>
+<script src="app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>帝国编年 · 事件与效果路线图</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%23140f0a'/%3E%3Cpath d='M4 17h16l-1.2-7.6-3.8 3.3L12 6l-3 6.7-3.8-3.3L4 17Z' fill='%23c8a55b'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="tree.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top__row">
+      <a class="back" href="dev.html">← 返回开发页</a>
+      <h1>事件与效果路线图</h1>
+      <span class="top__sub" id="draft-status">数据源：content/ekf-content.js（正式种子）</span>
+      <div class="top__tools">
+        <button type="button" id="zoom-out" title="缩小">−</button>
+        <span class="top__zoom" id="zoom-label">100%</span>
+        <button type="button" id="zoom-in" title="放大">+</button>
+        <button type="button" id="zoom-reset" title="重置缩放">100%</button>
+        <button type="button" id="export-seed" class="tool-export" title="导出 ekf-content.js 种子">导出 JS</button>
+        <button type="button" id="export-json" title="导出 JSON 备份">导出 JSON</button>
+        <button type="button" id="clear-draft" title="放弃本地草稿，恢复读取正式种子">清除草稿</button>
+      </div>
+    </div>
+    <details class="legend-full" id="legend">
+      <summary>完整图例 <span class="legend-hint">点击展开 / 收起（默认收起，会记住你的选择）</span></summary>
+      <div class="legend-grid">
+        <section class="lg-sec">
+          <h3>节点 · 事件与效果</h3>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-rect">名</i></span><div><b>事件（矩形）</b><em>形状内只显示事件名；点按看详情。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-circ"></i></span><div><b>效果（圆）</b><em>独立效果或内嵌效果；圆内显示效果名。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-rect"></i><i class="g-circ"></i><i class="g-circ"></i></span><div><b>事件 / 动议内嵌效果</b><em>圆贴在矩形/半圆右侧；按选项分组：<b>同一行横向紧邻 = 同一选项的串联效果（同时触发）</b>；<b>不同行竖向排列 = 不同选项的并联效果（非同时触发，只能选其中一个选项）</b>；无效果的选项不画。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-dia"></i><i class="g-dia"></i><span style="color:var(--muted);font-size:9px">/</span><i class="g-dia"></i></span><div><b>小条件（菱形）</b><em>默认无文字，点按看条件。<b>同一列竖向排列 = 同时满足（且，同一条件组）；不同列横向排列 = 任一满足（或，不同条件组）。</b></em></div></div>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-dia blue"></i><i class="g-dia red"></i><i class="g-dia orange"></i></span><div><b>菱形颜色</b><em>绿/蓝 = 普通小条件；红 = 否决条件；橙 = 取消条件。</em></div></div>
+        </section>
+
+        <section class="lg-sec">
+          <h3>来源 / 动议 / 特殊节点</h3>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-tri"></i><i class="g-tri dip"></i><i class="g-tri act"></i></span><div><b>诏令 / 外交 / 皇室行动（向右三角）</b><em>金=诏令，绿=外交，橙=皇室行动；旁边显示来源名，点按看显示/执行条件与关联事件。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-half"></i></span><div><b>动议（向右半圆）</b><em>右侧贴动议选项效果 / 过期效果；点按看提出集团、倒计时、条件。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-gate">与</i></span><div><b>与门</b><em>多箭头先汇入「与」再指向目标。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-missing"></i></span><div><b>缺失引用</b><em>红色虚线框：条件引用了不存在的代号。</em></div></div>
+        </section>
+
+        <section class="lg-sec">
+          <h3>连线 · 条件与因果</h3>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-arrow"></i></span><div><b>直接箭头指向目标 = 充分 / OR（或门）</b><em>多个箭头分别直接指向同一目标：任一满足即可。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-arrow"></i><i class="g-gate">与</i><i class="g-arrow"></i></span><div><b>多箭头汇合后指向 = 必要 / AND（与门）</b><em>同一条件组内全部满足才成立；条件组之间为 OR。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-x">×</i></span><div><b>红色 × 箭头 = 否决 / 阻止</b><em>前者阻止后者发生：对事件是“否决”，对效果是“阻止生效”。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-x orange">×</i></span><div><b>橙色 × 箭头 = 取消</b><em>效果已经生效后，满足条件则撤下并回退修正。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-arrow"></i></span><div><b>条件来源</b><em>来自事件/效果/动议/诏令/行动的条件以箭头连接；日期条件不画箭头，直接定位于时间轴。</em></div></div>
+        </section>
+
+        <section class="lg-sec">
+          <h3>位置与交互</h3>
+          <div class="lg-item"><span class="lg-glyph"><i class="g-axis"></i></span><div><b>横向时间轴</b><em>位于图的下方，固定从 2502 年 1 月到 2522 年 12 月，越早越靠左；带日期条件的事件/效果/动议对准对应月份刻度，行数向下无限延伸；画布可左右 / 上下滚动查看。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph" style="color:var(--muted);font-size:9px">上方</span><div><b>非时间区</b><em>没有日期条件的节点、诏令/外交/行动来源放在图的上方。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph" style="color:var(--gold);font-size:10px">点按</span><div><b>详情面板</b><em>点按任意形状、菱形、与门会在右侧展开详细信息与编辑器（事件/动议的触发条件组、否决组、选项条件与效果、效果修正/取消/否决、来源显示/执行条件等）；<b>点按任意连线可选中并在详情中「删除此连线」（或按 Delete / Backspace）</b>；点空白或按 Esc 关闭，点 × 关闭详情。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph" style="color:var(--gold);font-size:10px">− + </span><div><b>缩放</b><em>右上角按钮缩放；打开时默认 100% 显示（不自动缩小适配），长时间轴通过画布横向滚动查看，需要时再手动缩小 / 放大。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph" style="color:var(--muted);font-size:9px">吸附</span><div><b>拖拽吸附与解绑</b><em><b>菱形与事件是两个独立吸附对象：</b>拖条件菱形时——<b>对准已有菱形列（整列虚线高亮）→并入该条件组（且，竖向排列）</b>；<b>对准事件本体（只高亮事件）→新建「或」条件组（横向排列，组间任一满足；落在已有列左侧插到最前、右侧/其它位置追加）</b>，不再被菱形区域抢走；节点还没有菱形簇时先作为第 1 组；动议的条件全部为「且」。拖到空白→浮动条件。<b>已吸附的菱形也能直接拖动</b>：拖到别的菱形列或事件本体→改挂 / 拆成新「或」组；拖到空白→拆成浮动条件（可继续拖到别处）。<b>效果同样分两个吸附对象（串联 / 并联）</b>：对准已有同组效果行（整行虚线高亮）→并入该选项的同一组效果（串联/同时触发）；对准事件 / 动议本体（只高亮节点）→新建并联选项（并联/非同时触发；还没有任何效果行时先作为第 1 组即选项 1）；对准已有条件菱形（高亮该列）→挂到所属节点的选项。<b>已吸附的内嵌效果也能直接拖动</b>：拖到别的效果行（含动议过期效果行）→并入该组；拖到同一事件 / 动议本体→拆成并联新选项；拖到别的事件/动议→改挂；拖到时间轴附近→解绑并吸附月份；拖到非时间区→解绑为自由独立效果；留在原效果行附近松手则复位。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph" style="color:var(--muted);font-size:9px">日期</span><div><b>时间轴吸附</b><em>节点平时可自由拖动；松手时若落点在时间轴附近，事件 / 效果 / 动议会吸附到对应月份刻度——已有日期条件则改写日期，无日期则添加日期条件；<b>吸附后仍可上下自由拖动排布（同一时间不再强制自动分道，横向保持月份对齐）</b>；拖到别处则保持自由位置，日期不变。</em></div></div>
+          <div class="lg-item"><span class="lg-glyph" style="color:var(--muted);font-size:9px">编辑</span><div><b>草稿与导出</b><em>以正式种子为初始内容；所有拖动、属性修改、新增元素保存在本地草稿 localStorage，导出 JS 后手动覆盖 content/ekf-content.js（不会直接改写磁盘文件）。</em></div></div>
+        </section>
+      </div>
+    </details>
+  </header>
+  <div class="workspace">
+    <aside class="palette" id="palette" aria-label="编辑侧边栏">
+      <div class="palette__title">编辑</div>
+      <div class="palette__group">
+        <div class="palette__label">拖到画布新建元素</div>
+        <div class="palette__item pal-item" draggable="true" data-palette="new:event"><i class="pal-ico pal-rect"></i><span>事件</span></div>
+        <div class="palette__item pal-item" draggable="true" data-palette="new:effect"><i class="pal-ico pal-circle"></i><span>效果</span></div>
+        <div class="palette__item pal-item" draggable="true" data-palette="new:cond"><i class="pal-ico pal-dia"></i><span>条件（菱形）</span></div>
+        <div class="palette__item pal-item" draggable="true" data-palette="new:datecond"><i class="pal-ico pal-dia date"></i><span>日期条件</span></div>
+        <div class="palette__item pal-item" draggable="true" data-palette="new:motion"><i class="pal-ico pal-half"></i><span>动议</span></div>
+        <div class="palette__item pal-item" draggable="true" data-palette="new:edict"><i class="pal-ico pal-tri"></i><span>诏令</span></div>
+        <div class="palette__item pal-item" draggable="true" data-palette="new:diplomacy"><i class="pal-ico pal-tri dip"></i><span>外交</span></div>
+        <div class="palette__item pal-item" draggable="true" data-palette="new:action"><i class="pal-ico pal-tri act"></i><span>皇室行动</span></div>
+        <div class="palette__item pal-item" draggable="true" data-palette="new:gate"><i class="pal-ico pal-gate">与</i><span>与门</span></div>
+        <div class="palette__hint">拖动时左侧会实时提示松手结果：把「条件（菱形）」拖到事件 / 效果 / 动议——对准已有菱形列（整列高亮）→并入该组（且，竖向）；对准事件本体（只高亮事件）→新建「或」组（横向，落在已有列左侧插最前、右侧/其它位置追加）；节点尚无菱形簇时先作为第 1 组。拖到空白处→浮动条件（不自动加入节点，可继续拖动吸附）。已吸附的菱形也能直接拖出：拖到别的列/事件改挂，拖到空白拆成浮动条件。把「效果」拖到已有同组效果行→并入该组（串联/同时触发）；拖到事件 / 动议本体→新建并联选项（并联/非同时触发；没有效果行时先作为第 1 组）；拖到已有条件菱形→挂到所属节点的选项；拖到空白→独立效果。已吸附的内嵌效果也可直接拖动改并组 / 拆成并联新选项 / 解绑。拖进时间轴区域会带日期定位。</div>
+      </div>
+      <div class="palette__group">
+        <div class="palette__label">拖到起点节点 / 与门</div>
+        <div class="palette__item pal-item" draggable="true" data-palette="rel:normal"><i class="pal-ico pal-arrow"></i><span>条件箭头</span></div>
+        <div class="palette__item pal-item" draggable="true" data-palette="rel:veto"><i class="pal-ico pal-arrow veto"></i><span>否决 ×</span></div>
+        <div class="palette__item pal-item" draggable="true" data-palette="rel:cancel"><i class="pal-ico pal-arrow cancel"></i><span>取消 ×</span></div>
+        <div class="palette__hint">拖到起点后，再点击目标节点完成连线；Esc 取消连线。</div>
+      </div>
+      <div class="palette__group">
+        <div class="palette__label">操作</div>
+        <div class="palette__hint">拖动画布中的节点可自由摆放；把事件 / 效果 / 动议拖到时间轴附近松手，会吸附到月份刻度（已有日期条件则改写日期，无日期则添加日期条件），吸附后仍可上下自由拖动排布（横向保持月份对齐），拖到别处则保持自由位置。已吸附的小条件菱形可以直接拖出：拖到别的菱形列/事件本体=改挂或另起「或」组，拖到空白=拆成浮动条件。内嵌效果（事件/动议右侧的圆或半圆块）也可以直接拖出：拖到另一效果行=并入该组（串联），拖到同一事件/动议本体=拆成并联新选项，拖到别的事件/动议（效果行、本体或条件菱形）=改挂，拖到时间轴附近松手=解绑并吸附日期，拖到空白=解绑为独立效果。<br>点按任意连线可选中并在右侧详情中删除（或按 Delete / Backspace）；点按节点或菱形可编辑属性、条件组、选项与效果；修改自动保存在本地草稿中，点顶部「导出 JS」下载正式种子并覆盖 content/ekf-content.js。</div>
+      </div>
+      <div class="link-hint" id="link-hint" hidden></div>
+    </aside>
+    <main class="viewport" id="viewport">
+      <div id="empty" class="empty" hidden></div>
+      <svg id="graph" xmlns="http://www.w3.org/2000/svg" hidden></svg>
+    </main>
+  </div>
+  <aside class="detail" id="detail" hidden aria-live="polite">
+    <div class="detail__head">
+      <span class="detail__badge" id="detail-badge"></span>
+      <div class="detail__title" id="detail-title"></div>
+      <button class="detail__close" id="detail-close" type="button" aria-label="关闭详情">×</button>
+    </div>
+    <div class="detail__body" id="detail-body"></div>
+  </aside>
+  <script src="content/ekf-content.js"></script>
+  <script src="tree.js"></script>
+</body>
+</html>

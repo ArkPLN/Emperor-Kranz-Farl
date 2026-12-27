@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>帝国编年 · 纪年 2502</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%23140f0a'/%3E%3Cpath d='M4 17h16l-1.2-7.6-3.8 3.3L12 6l-3 6.7-3.8-3.3L4 17Z' fill='%23c8a55b'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ───────────── 图标精灵 ───────────── -->
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-crown" viewBox="0 0 24 24">
+    <path d="M3.6 17.4h16.8l-1.3-8.1-4 3.4L12 5.6 8.9 12.7 4.9 9.3 3.6 17.4Z"/>
+    <path d="M6.2 20.4h11.6"/>
+  </symbol>
+  <symbol id="i-coin" viewBox="0 0 24 24">
+    <ellipse cx="12" cy="7" rx="6.4" ry="2.7"/>
+    <path d="M5.6 7v4.3c0 1.5 2.9 2.7 6.4 2.7s6.4-1.2 6.4-2.7V7"/>
+    <path d="M5.6 11.3V16c0 1.5 2.9 2.7 6.4 2.7s6.4-1.2 6.4-2.7v-4.7"/>
+  </symbol>
+  <symbol id="i-sword" viewBox="0 0 24 24">
+    <path d="M4.2 4.2 12 12M19.8 4.2 12 12"/>
+    <path d="M6.6 15.6 3.4 18.8l1.8 1.8 3.2-3.2M17.4 15.6l3.2 3.2-1.8 1.8-3.2-3.2"/>
+    <path d="M12 12v3.4"/>
+  </symbol>
+  <symbol id="i-scroll" viewBox="0 0 24 24">
+    <path d="M7.2 3.6h9.2A2.3 2.3 0 0 1 18.7 6v14.4H7.2A2.4 2.4 0 0 1 4.8 18V6a2.4 2.4 0 0 1 2.4-2.4Z"/>
+    <path d="M8.4 8.2h6.6M8.4 12h6.6M8.4 15.8h4"/>
+  </symbol>
+  <symbol id="i-tower" viewBox="0 0 24 24">
+    <path d="M6.2 20.4V9.2L12 5l5.8 4.2v11.2"/>
+    <path d="M6.2 12.8h11.6M9.8 20.4v-4.6h4.4v4.6"/>
+    <path d="M12 8.6v1.4"/>
+  </symbol>
+  <symbol id="i-scales" viewBox="0 0 24 24">
+    <path d="M12 3.6v16.2M5.4 6.4h13.2M4.4 20.2h15.2"/>
+    <path d="M6.6 6.4 3 13.4h7.2L6.6 6.4ZM17.4 6.4 13.8 13.4H21l-3.6-7Z"/>
+  </symbol>
+  <symbol id="i-banner" viewBox="0 0 24 24">
+    <path d="M6 3.2v17.6"/>
+    <path d="M6 4.4h11.2L15 8.9l2.2 4.5H6"/>
+  </symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24">
+    <path d="m6 9.2 6 6 6-6"/>
+  </symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24">
+    <circle cx="11" cy="11" r="6.6"/><path d="M16 16l4.4 4.4M8 11h6M11 8v6"/>
+  </symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24">
+    <circle cx="11" cy="11" r="6.6"/><path d="M16 16l4.4 4.4M8 11h6"/>
+  </symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24">
+    <path d="M4.4 9.2V4.4h4.8M19.6 9.2V4.4h-4.8M4.4 14.8v4.8h4.8M19.6 14.8v4.8h-4.8"/>
+  </symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24">
+    <path d="M4.5 12h14M13 6.5 18.5 12 13 17.5"/>
+  </symbol>
+  <symbol id="i-close" viewBox="0 0 24 24">
+    <path d="M6.4 6.4 17.6 17.6M17.6 6.4 6.4 17.6"/>
+  </symbol>
+  <symbol id="i-search" viewBox="0 0 24 24">
+    <circle cx="10.8" cy="10.8" r="6.2"/>
+    <path d="m15.4 15.4 4.6 4.6"/>
+  </symbol>
+  <symbol id="i-term" viewBox="0 0 24 24">
+    <rect x="3.2" y="4.6" width="17.6" height="14.8" rx="1.6"/>
+    <path d="m7.4 9.6 2.6 2.4-2.6 2.4M12.6 14.6h4.2"/>
+  </symbol>
+</svg>
+
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-diamond" viewBox="0 0 8 8"><path d="M4 0 8 4 4 8 0 4Z"/></symbol>
+</svg>
+
+<div class="app">
+
+  <!-- ───────────── 顶部行动栏 ───────────── -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="crest"><svg><use href="#i-crown"/></svg></span>
+      <span class="brand__text">
+        <b>帝国编年</b>
+        <em>The Empire · Chronicle</em>
+      </span>
+    </div>
+
+    <nav class="actions" aria-label="行动栏">
+      <button class="action" type="button" data-action="decree">
+        <svg><use href="#i-scroll"/></svg><span>颁布诏令</span>
+      </button>
+      <button class="action" type="button" data-action="council">
+        <svg><use href="#i-crown"/></svg><span>御前会议</span>
+      </button>
+      <button class="action" type="button" data-action="funds">
+        <svg><use href="#i-coin"/></svg><span>调拨军费</span>
+      </button>
+      <button class="action" type="button" data-action="envoy">
+        <svg><use href="#i-banner"/></svg><span>遣使列国</span>
+      </button>
+    </nav>
+
+    <div class="era">
+      <span class="era__dot"></span>
+      <span class="era__label">纪年</span>
+      <b id="era-year">2502</b>
+      <span class="era__unit">年</span>
+      <b id="era-month">1</b>
+      <span class="era__unit">月</span>
+    </div>
+  </header>
+
+  <main class="stage">
+
+    <!-- ───────────── 左：帝国状态 ───────────── -->
+    <aside class="panel panel--status" aria-labelledby="status-title">
+      <header class="panel__head">
+        <svg class="panel__icon"><use href="#i-scales"/></svg>
+        <h2 class="panel__title" id="status-title">帝国状态</h2>
+        <span class="panel__en">Status</span>
+      </header>
+
+      <div class="tier-legend" id="tier-legend" aria-hidden="true"><!-- app.js 渲染 --></div>
+
+      <div class="status-list" id="status-list"><!-- app.js 渲染 --></div>
+
+      <footer class="panel__foot panel__foot--note">
+        <span>点按条目查看详细修正</span>
+      </footer>
+    </aside>
+
+    <!-- ───────────── 中：舆图 ───────────── -->
+    <section class="map-frame" aria-label="帝国全境图">
+      <div class="map-viewport" id="map-viewport" tabindex="0"
+           role="region" aria-label="帝国全境图：可拖拽移动、滚轮缩放">
+        <div class="map-canvas" id="map-canvas">
+          <img class="map-img map-img--preview" src="assets/map-preview.jpg" alt="" aria-hidden="true" decoding="async">
+          <img class="map-img map-img--full" id="map-img" src="assets/map.jpg"
+               alt="纪年 2520 帝国全境地图" draggable="false" decoding="async" fetchpriority="high">
+        </div>
+
+        <div class="map-loading" id="map-loading">
+          <span class="spinner"></span>
+          <span>正在展开舆图…</span>
+        </div>
+
+        <div class="map-notices" id="map-notices" aria-live="polite"></div>
+
+        <div class="map-hint" id="map-hint">拖拽移动 · 滚轮缩放 · 双击放大</div>
+
+        <div class="map-tools" role="group" aria-label="缩放控制">
+          <button class="map-tool" type="button" data-zoom="out" title="缩小" aria-label="缩小">
+            <svg><use href="#i-minus"/></svg>
+          </button>
+          <span class="map-zoom" id="map-zoom">100%</span>
+          <button class="map-tool" type="button" data-zoom="in" title="放大" aria-label="放大">
+            <svg><use href="#i-plus"/></svg>
+          </button>
+          <span class="map-tools__sep"></span>
+          <button class="map-tool" type="button" data-zoom="fit" title="适应窗口" aria-label="适应窗口">
+            <svg><use href="#i-fit"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 颁布诏令：从上而下的覆盖页 -->
+      <section class="edicts" id="edicts" aria-label="颁布诏令" aria-hidden="true" inert>
+        <header class="edicts__head">
+          <div class="edicts__heading">
+            <p class="edicts__eyebrow">IMPERIAL DECREES</p>
+            <h2 class="edicts__title">颁布诏令</h2>
+            <p class="edicts__intro">满足显示条件的诏令会出现在此；满足颁布条件后方可颁布，并触发相应事件。</p>
+          </div>
+          <button class="edicts__close" id="edicts-close" type="button" aria-label="收起诏令页">
+            <svg><use href="#i-close"/></svg>
+          </button>
+        </header>
+        <div class="edicts__body" id="edicts-list"></div>
+      </section>
+      <!-- 遣使列国：从上而下的覆盖页 -->
+      <section class="edicts envoy" id="envoy" aria-label="遣使列国" aria-hidden="true" inert>
+        <header class="edicts__head">
+          <div class="edicts__heading">
+            <p class="edicts__eyebrow">DIPLOMATIC MISSIONS</p>
+            <h2 class="edicts__title">遣使列国</h2>
+            <p class="edicts__intro">每支使团可执行一个任务，初始 2 支；2 支都在外时无法继续派遣。耗时结束后触发外交事件，事件处理完使团恢复。</p>
+          </div>
+          <div class="envoy-token" id="envoy-token">
+            <span class="envoy-token__label">特派使团</span>
+            <b class="envoy-token__state" id="envoy-token-state">2/2</b>
+          </div>
+          <button class="edicts__close" id="envoy-close" type="button" aria-label="收起遣使页">
+            <svg><use href="#i-close"/></svg>
+          </button>
+        </header>
+        <div class="edicts__body" id="envoy-list"></div>
+      </section>
+      <i class="orn orn--tl"></i><i class="orn orn--tr"></i>
+      <i class="orn orn--bl"></i><i class="orn orn--br"></i>
+    </section>
+
+    <!-- ───────────── 右：利益集团 ───────────── -->
+    <div class="rail rail--right">
+
+      <button class="rail-head" id="rail-toggle" type="button" aria-expanded="true" aria-controls="group-list">
+        <span class="rail-head__title">利益集团</span>
+        <span class="rail-head__count" id="group-count">9</span>
+        <svg class="rail-head__chev"><use href="#i-chevron"/></svg>
+      </button>
+
+      <div class="group-list" id="group-list"><!-- app.js 渲染 --></div>
+
+      <aside class="turn-dock" aria-label="推进时间">
+        <div class="turn-meta">
+          <span class="turn-meta__round" id="turn-round">第 1 回合</span>
+          <span class="turn-meta__next" id="turn-next">下一月 · 2502 年 2 月</span>
+        </div>
+        <button class="advance" id="advance" type="button">
+          <span>推进时间</span>
+          <svg><use href="#i-arrow"/></svg>
+          <kbd class="advance__kbd">SPACE</kbd>
+        </button>
+      </aside>
+    </div>
+
+  </main>
+</div>
+
+<!-- ───────────── 开发者工作台 ───────────── -->
+<button class="wb-toggle" id="wb-toggle" type="button" aria-expanded="false" aria-controls="workbench">
+  <svg><use href="#i-term"/></svg>
+  <span>工作台</span>
+</button>
+
+<aside class="workbench" id="workbench" hidden aria-label="开发者工作台">
+  <header class="wb__head">
+    <svg class="wb__icon"><use href="#i-term"/></svg>
+    <h2>开发者工作台</h2>
+    <span class="wb__badge">DEV</span>
+    <div class="wb__io">
+      <button class="wb__mini" id="content-export" type="button">导出</button>
+      <button class="wb__mini" id="content-import" type="button">导入</button>
+      <input id="content-file" type="file" accept=".json,application/json" hidden>
+    </div>
+    <button class="wb__close" id="wb-close" type="button" aria-label="关闭工作台">
+      <svg><use href="#i-close"/></svg>
+    </button>
+  </header>
+
+  <nav class="wb__tabs" aria-label="工具">
+    <button class="wb__tab is-active" type="button" data-tab="effect" aria-current="true">效果定义</button>
+    <button class="wb__tab" type="button" data-tab="event">事件定义</button>
+    <button class="wb__tab" type="button" data-tab="motion">动议定义</button>
+    <button class="wb__tab" type="button" data-tab="edict">诏令定义</button>
+    <button class="wb__tab" type="button" data-tab="diplomacy">外交定义</button>
+    <button class="wb__tab" type="button" disabled>更多工具…</button>
+  </nav>
+
+  <div class="wb__body">
+    <div class="wb__panel" data-panel="effect">
+    <section class="wb__section">
+      <h3 class="wb__title">新建效果</h3>
+
+      <div class="wb__grid">
+        <label class="wb__field"><span>名称</span>
+          <input id="eff-name" type="text" maxlength="24" placeholder="例如：边境增税">
+        </label>
+        <label class="wb__field"><span>代号</span>
+          <input id="eff-code" type="text" maxlength="24" placeholder="留空自动生成">
+        </label>
+      </div>
+
+      <div class="wb__grid wb__grid--months">
+        <label class="wb__field"><span>期限（月）</span>
+          <input id="eff-months" type="number" step="1" value="0">
+        </label>
+        <label class="wb__field"><span>延迟（月）</span>
+          <input id="eff-delay" type="number" min="0" step="1" value="0">
+        </label>
+        <span class="wb__hint">期限：0 = 永久（永不回退，计入近期影响）· 负数 = 持续（不自然过期，可取消）<br>延迟：条件需持续满足 N 月后触发</span>
+      </div>
+
+      <div class="wb__cond">
+        <label class="wb__field"><span>触发条件</span><select id="eff-trigger"></select></label>
+        <div class="wb__args" id="eff-trigger-args"></div>
+      </div>
+
+      <div class="wb__cond">
+        <label class="wb__field"><span>消失条件（可选）</span><select id="eff-end"></select></label>
+        <div class="wb__args" id="eff-end-args"></div>
+      </div>
+
+      <div class="wb__mods">
+        <div class="wb__row-head"><span>修正</span>
+          <button class="wb__mini" id="eff-add-mod" type="button">+ 添加</button>
+        </div>
+        <div class="wb__mod-list" id="eff-mod-list"></div>
+      </div>
+
+      <div class="wb__buttons">
+        <button class="wb__btn" id="eff-save" type="button">保存定义</button>
+        <button class="wb__btn wb__btn--primary" id="eff-save-apply" type="button">保存并施加</button>
+        <button class="wb__btn wb__btn--ghost" id="eff-reset" type="button">重置</button>
+      </div>
+    </section>
+
+    <section class="wb__section">
+      <h3 class="wb__title">定义库 <span class="wb__count" id="def-count">0</span></h3>
+      <div class="wb__search">
+        <svg><use href="#i-search"/></svg>
+        <input id="def-search" type="search" placeholder="搜索名称 / 代号 / 修正…" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="wb__list" id="def-list"></div>
+    </section>
+
+    <section class="wb__section">
+      <h3 class="wb__title">生效中 <span class="wb__count" id="active-count">0</span></h3>
+      <div class="wb__list" id="active-list"></div>
+    </section>
+    </div>
+
+    <div class="wb__panel" data-panel="event" hidden>
+      <section class="wb__section">
+        <h3 class="wb__title">新建事件</h3>
+
+        <div class="wb__grid">
+          <label class="wb__field"><span>事件代号</span>
+            <input id="ev-code" type="text" maxlength="16" placeholder="例如：EXEM1">
+          </label>
+          <label class="wb__field"><span>名称（可选）</span>
+            <input id="ev-name" type="text" maxlength="24" placeholder="例如：边境告急">
+          </label>
+        </div>
+
+        <div class="wb__mods">
+          <div class="wb__row-head"><span>触发条件（全部满足）</span>
+            <button class="wb__mini" id="ev-add-cond" type="button">+ 添加条件</button>
+          </div>
+          <div class="cond-list" id="ev-conditions"></div>
+        </div>
+
+        <div class="wb__grid wb__grid--months">
+          <label class="wb__field"><span>延迟（月）</span>
+            <input id="ev-delay" type="number" min="0" step="1" value="0">
+          </label>
+          <label class="wb__field"><span>选择方式</span>
+            <select id="ev-selection">
+              <option value="single">单选（选一个选项）</option>
+              <option value="multi">多选（可选多个选项）</option>
+            </select>
+          </label>
+          <span class="wb__hint">延迟：条件持续满足 N 月后触发；多选事件需在事件窗口里确认选择</span>
+        </div>
+
+        <label class="wb__field wb__field--text"><span>文本</span>
+          <textarea id="ev-text" rows="3" placeholder="事件描述…"></textarea>
+        </label>
+
+        <div class="wb__mods">
+          <div class="wb__row-head"><span>选项与可触发效果</span>
+            <button class="wb__mini" id="ev-add-option" type="button">+ 添加选项</button>
+          </div>
+          <div class="ev-options" id="ev-options"></div>
+        </div>
+
+        <div class="wb__buttons">
+          <button class="wb__btn wb__btn--primary" id="ev-save" type="button">保存事件</button>
+          <button class="wb__btn wb__btn--ghost" id="ev-reset" type="button">重置</button>
+        </div>
+      </section>
+
+      <section class="wb__section">
+        <h3 class="wb__title">事件库 <span class="wb__count" id="ev-count">0</span></h3>
+      <div class="wb__search">
+        <svg><use href="#i-search"/></svg>
+        <input id="ev-search" type="search" placeholder="搜索代号 / 名称 / 条件 / 选项…" autocomplete="off" spellcheck="false">
+      </div>
+        <div class="wb__list" id="ev-list"></div>
+      </section>
+    </div>
+    <div class="wb__panel" data-panel="motion" hidden>
+      <section class="wb__section">
+        <h3 class="wb__title">新建动议</h3>
+
+        <div class="wb__grid">
+          <label class="wb__field"><span>动议代号</span>
+            <input id="mo-code" type="text" maxlength="16" placeholder="例如：MOT1">
+          </label>
+          <label class="wb__field"><span>名称（可选）</span>
+            <input id="mo-name" type="text" maxlength="24" placeholder="例如：扩充民兵">
+          </label>
+        </div>
+
+        <div class="wb__grid">
+          <label class="wb__field"><span>提出集团</span>
+            <select id="mo-group"></select>
+          </label>
+          <label class="wb__field"><span>类型</span>
+            <select id="mo-kind"></select>
+          </label>
+        </div>
+
+        <div class="wb__mods">
+          <div class="wb__row-head"><span>触发条件（全部满足）</span>
+            <button class="wb__mini" id="mo-add-cond" type="button">+ 添加条件</button>
+          </div>
+          <div class="cond-list" id="mo-conditions"></div>
+        </div>
+
+        <div class="wb__grid wb__grid--months">
+          <label class="wb__field"><span>延迟（月）</span>
+            <input id="mo-delay" type="number" min="0" step="1" value="0">
+          </label>
+          <label class="wb__field"><span>解决倒计时（月）</span>
+            <input id="mo-countdown" type="number" min="0" step="1" value="3">
+          </label>
+          <span class="wb__hint">延迟：条件持续满足 N 月后出现 · 倒计时 0 = 不限期</span>
+        </div>
+
+        <label class="wb__field wb__field--text"><span>文本</span>
+          <textarea id="mo-text" rows="3" placeholder="动议介绍…"></textarea>
+        </label>
+
+        <div class="wb__mods">
+          <div class="wb__row-head"><span>过期效果（倒计时归零时触发）</span>
+            <button class="wb__mini" id="mo-add-expiry" type="button">+ 添加效果</button>
+          </div>
+          <div class="ev-eff-list" id="mo-expiry-effects"></div>
+        </div>
+
+        <div class="wb__mods">
+          <div class="wb__row-head"><span>解决选项与效果</span>
+            <button class="wb__mini" id="mo-add-option" type="button">+ 添加选项</button>
+          </div>
+          <div class="ev-options" id="mo-options"></div>
+        </div>
+
+        <div class="wb__buttons">
+          <button class="wb__btn wb__btn--primary" id="mo-save" type="button">保存动议</button>
+          <button class="wb__btn wb__btn--ghost" id="mo-reset" type="button">重置</button>
+        </div>
+      </section>
+
+      <section class="wb__section">
+        <h3 class="wb__title">动议库 <span class="wb__count" id="mo-count">0</span></h3>
+      <div class="wb__search">
+        <svg><use href="#i-search"/></svg>
+        <input id="mo-search" type="search" placeholder="搜索代号 / 名称 / 集团 / 条件…" autocomplete="off" spellcheck="false">
+      </div>
+        <div class="wb__list" id="mo-list"></div>
+      </section>
+    </div>
+    <div class="wb__panel" data-panel="edict" hidden>
+      <section class="wb__section">
+        <h3 class="wb__title">新建诏令</h3>
+
+        <div class="wb__grid">
+          <label class="wb__field"><span>诏令代号</span>
+            <input id="ed-code" type="text" maxlength="16" placeholder="例如：EDICT1">
+          </label>
+          <label class="wb__field"><span>名称（可选）</span>
+            <input id="ed-name" type="text" maxlength="24" placeholder="例如：征召地方民兵">
+          </label>
+        </div>
+
+        <div class="wb__grid">
+          <label class="wb__field"><span>类别</span>
+            <input id="ed-tag" type="text" maxlength="8" placeholder="例如：军事">
+          </label>
+          <label class="wb__field"><span>触发事件</span>
+            <select id="ed-event"></select>
+          </label>
+        </div>
+
+        <div class="wb__mods">
+          <div class="wb__row-head"><span>显示条件（全部满足，留空 = 始终显示）</span>
+            <button class="wb__mini" id="ed-add-visible" type="button">+ 添加条件</button>
+          </div>
+          <div class="cond-list" id="ed-visible-conditions"></div>
+        </div>
+
+        <div class="wb__mods">
+          <div class="wb__row-head"><span>颁布条件（全部满足，留空 = 始终可颁布）</span>
+            <button class="wb__mini" id="ed-add-exec" type="button">+ 添加条件</button>
+          </div>
+          <div class="cond-list" id="ed-exec-conditions"></div>
+        </div>
+
+        <label class="wb__field wb__field--text"><span>文本</span>
+          <textarea id="ed-text" rows="3" placeholder="诏令正文…"></textarea>
+        </label>
+
+        <div class="wb__buttons">
+          <button class="wb__btn wb__btn--primary" id="ed-save" type="button">保存诏令</button>
+          <button class="wb__btn wb__btn--ghost" id="ed-reset" type="button">重置</button>
+        </div>
+      </section>
+
+      <section class="wb__section">
+        <h3 class="wb__title">诏令库 <span class="wb__count" id="ed-count">0</span></h3>
+      <div class="wb__search">
+        <svg><use href="#i-search"/></svg>
+        <input id="ed-search" type="search" placeholder="搜索代号 / 名称 / 类别 / 文本…" autocomplete="off" spellcheck="false">
+      </div>
+        <div class="wb__list" id="ed-list"></div>
+      </section>
+    </div>
+    <div class="wb__panel" data-panel="diplomacy" hidden>
+      <section class="wb__section">
+        <h3 class="wb__title">新建外交</h3>
+
+        <div class="wb__grid">
+          <label class="wb__field"><span>外交代号</span>
+            <input id="dp-code" type="text" maxlength="16" placeholder="例如：DIP1">
+          </label>
+          <label class="wb__field"><span>名称（可选）</span>
+            <input id="dp-name" type="text" maxlength="24" placeholder="例如：出使巴托尼亚">
+          </label>
+        </div>
+
+        <div class="wb__grid">
+          <label class="wb__field"><span>对象</span>
+            <input id="dp-target" type="text" maxlength="16" placeholder="例如：巴托尼亚">
+          </label>
+          <label class="wb__field"><span>耗时（月）</span>
+            <input id="dp-months" type="number" min="1" step="1" value="3">
+          </label>
+        </div>
+
+        <label class="wb__field"><span>触发事件</span>
+          <select id="dp-event"></select>
+        </label>
+
+        <div class="wb__mods">
+          <div class="wb__row-head"><span>显示条件（全部满足，留空 = 始终显示）</span>
+            <button class="wb__mini" id="dp-add-visible" type="button">+ 添加条件</button>
+          </div>
+          <div class="cond-list" id="dp-visible-conditions"></div>
+        </div>
+
+        <div class="wb__mods">
+          <div class="wb__row-head"><span>出使条件（全部满足，留空 = 始终可派遣）</span>
+            <button class="wb__mini" id="dp-add-exec" type="button">+ 添加条件</button>
+          </div>
+          <div class="cond-list" id="dp-exec-conditions"></div>
+        </div>
+
+        <label class="wb__field wb__field--text"><span>文本</span>
+          <textarea id="dp-text" rows="3" placeholder="外交任务描述…"></textarea>
+        </label>
+
+        <div class="wb__buttons">
+          <button class="wb__btn wb__btn--primary" id="dp-save" type="button">保存外交</button>
+          <button class="wb__btn wb__btn--ghost" id="dp-reset" type="button">重置</button>
+        </div>
+      </section>
+
+      <section class="wb__section">
+        <h3 class="wb__title">外交库 <span class="wb__count" id="dp-count">0</span></h3>
+        <div class="wb__search">
+          <svg><use href="#i-search"/></svg>
+          <input id="dp-search" type="search" placeholder="搜索代号 / 名称 / 对象 / 事件…" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="wb__list" id="dp-list"></div>
+      </section>
+    </div>  </div>
+</aside>
+
+<!-- 动议窗口 -->
+<dialog class="event-modal" id="motion-modal" aria-labelledby="mo-modal-title">
+  <div class="evm__frame">
+    <header class="evm__head">
+      <span class="evm__code" id="mo-modal-code">MOT1</span>
+      <h2 class="evm__title" id="mo-modal-title">动议</h2>
+      <button class="evm__close" id="mo-modal-close" type="button" aria-label="关闭动议">
+        <svg><use href="#i-close"/></svg>
+      </button>
+    </header>
+    <p class="evm__meta" id="mo-modal-meta"></p>
+    <p class="evm__text" id="mo-modal-text"></p>
+    <p class="evm__expiry" id="mo-modal-expiry"></p>
+    <div class="evm__options" id="mo-modal-options"></div>
+  </div>
+</dialog>
+<!-- 事件触发窗口 -->
+<dialog class="event-modal" id="event-modal" aria-labelledby="ev-modal-title">
+  <div class="evm__frame">
+    <header class="evm__head">
+      <span class="evm__code" id="ev-modal-code">EXEM1</span>
+      <h2 class="evm__title" id="ev-modal-title">事件</h2>
+      <button class="evm__close" id="ev-modal-close" type="button" aria-label="关闭事件">
+        <svg><use href="#i-close"/></svg>
+      </button>
+    </header>
+    <p class="evm__text" id="ev-modal-text"></p>
+    <div class="evm__options" id="ev-modal-options"></div>
+    <div class="evm__foot" id="ev-modal-foot" hidden>
+      <button class="evm__confirm" id="ev-modal-confirm" type="button">请选择选项</button>
+    </div>
+  </div>
+</dialog>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+<script src="app.js" defer></script>
+</body>
+</html>

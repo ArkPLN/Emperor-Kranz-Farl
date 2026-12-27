@@ -1,0 +1,6 @@
+game.rar
+.Rhistory
+__pycache__/
+*.py[cod]
+Thumbs.db
+.DS_Store
