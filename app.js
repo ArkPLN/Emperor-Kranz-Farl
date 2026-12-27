@@ -3,7 +3,7 @@
    * 左栏：帝国状态（七档；近期影响 / 生效效果 / 总修正）+ 事件行
    * 中间：舆图（拖拽 / 缩放）；顶栏「颁布诏令」覆页
    * 右栏：国务 / 选帝侯 / 教派 + 其它利益集团 + 吸底推进时间
-   * 左下：开发者工作台（效果 / 事件 / 动议 / 诏令 四个编辑器 + 库搜索）
+   * 左下：开发者工作台（效果 / 事件 / 动议 / 诏令 / 外交 / 行动 / 编制 八个编辑器页签）
 
    关键约定（改代码前先看）：
    - 期限 months：>0 = N 月；0 = 永久（立即结算，不回退）；<0 = 持续（不自然过期，可取消）
@@ -240,18 +240,47 @@
   const average = (list) => (list.length ? list.reduce((sum, n) => sum + n, 0) / list.length : 0);
   const signed = (value) => (value > 0 ? '+' : value < 0 ? '−' : '±') + Math.abs(value);
 
+  function setText(el, value) {
+    if (!el) return;
+    const text = String(value);
+    if (el.textContent !== text) el.textContent = text;
+  }
+
   // 实体库搜索：空格分词，全部命中即匹配
-  function matchQuery(haystack, query) {
-    const tokens = String(query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  function searchTokens(query) {
+    return String(query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  }
+
+  function matchTokens(haystack, tokens) {
     if (!tokens.length) return true;
     const text = String(haystack ?? '').toLowerCase();
     return tokens.every((token) => text.includes(token));
   }
 
+  function matchQuery(haystack, query) {
+    return matchTokens(haystack, searchTokens(query));
+  }
+
+  function filterByTokens(list, query, buildHaystack) {
+    const tokens = searchTokens(query);
+    if (!tokens.length) return list.slice();
+    return list.filter((item) => matchTokens(buildHaystack(item), tokens));
+  }
+
+  const escAttr = (value) => String(value).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+
+  const SUPPORTS_FOLD_CALC_SIZE = Boolean(
+    typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
+      && (CSS.supports('height', 'calc-size(auto, size)') || CSS.supports('block-size', 'calc-size(auto, size)'))
+  );
+  document.documentElement.classList.toggle('fold-calc-size', SUPPORTS_FOLD_CALC_SIZE);
+
   function libraryCount(selector, visible, total, query) {
     const el = $(selector);
     if (!el) return;
-    el.textContent = String(query ?? '').trim() ? `${visible}/${total}` : String(total);
+    setText(el, String(query ?? '').trim() ? `${visible}/${total}` : String(total));
   }
 
   function bindLibrarySearch(inputId, render) {
@@ -323,6 +352,7 @@
     definitions: [],
     active: [],
     recent: [],
+    recentArchive: Object.create(null),
     events: [],
     firedEvents: {},
     pendingEvents: [],
@@ -783,6 +813,7 @@
       year: game.year,
       month: game.month,
     });
+    compactRecent();
   }
 
   const RECENT_MONTHS = 6;
@@ -791,44 +822,45 @@
     return game.year * 12 + game.month - (entry.year * 12 + entry.month);
   }
 
-  function collectStatusRecent(statusId) {
-    const merged = new Map();
+  const archivedRecentIds = new Set();
+  const archivedRecentObjects = new WeakSet();
+
+  function compactRecent() {
+    if (!game.recent.length) return;
+    if (!game.recentArchive) game.recentArchive = Object.create(null);
+    const kept = [];
     game.recent.forEach((entry) => {
-      if (recentAge(entry) >= RECENT_MONTHS) return;
-      entry.mods.forEach((mod) => {
-        const [kind, key] = mod.target.split(':');
-        if (kind !== 'empire' || key !== statusId) return;
-        const prev = merged.get(entry.name) ?? { value: 0, count: 0 };
-        merged.set(entry.name, { value: prev.value + mod.value, count: prev.count + 1 });
-      });
+      if (recentAge(entry) < RECENT_MONTHS) {
+        kept.push(entry);
+        return;
+      }
+      const hasUid = entry.uid !== undefined && entry.uid !== null && entry.uid !== '';
+      const alreadyArchived = archivedRecentObjects.has(entry)
+        || (hasUid && archivedRecentIds.has(entry.uid));
+      if (!alreadyArchived) {
+        entry.mods.forEach((mod) => {
+          game.recentArchive[mod.target] = (game.recentArchive[mod.target] ?? 0) + mod.value;
+        });
+        archivedRecentObjects.add(entry);
+        if (hasUid) archivedRecentIds.add(entry.uid);
+      }
     });
-    return [...merged.entries()].map(([name, data]) => ({ name, ...data }));
+    if (kept.length !== game.recent.length) {
+      game.recent.splice(0, game.recent.length, ...kept);
+    }
+  }
+
+  function collectStatusRecent(statusId) {
+    return collectTargetRecent(`empire:${statusId}`);
   }
 
   // 已展示满 6 个月、移出「近期影响」的永久修正合计
   function collectStatusArchived(statusId) {
-    let total = 0;
-    game.recent.forEach((entry) => {
-      if (recentAge(entry) < RECENT_MONTHS) return;
-      entry.mods.forEach((mod) => {
-        const [kind, key] = mod.target.split(':');
-        if (kind !== 'empire' || key !== statusId) return;
-        total += mod.value;
-      });
-    });
-    return total;
+    return collectTargetArchived(`empire:${statusId}`);
   }
 
   function collectStatusEffects(statusId) {
-    const merged = new Map();
-    game.active.forEach((effect) => {
-      effect.def.mods.forEach((mod) => {
-        const [kind, key] = mod.target.split(':');
-        if (kind !== 'empire' || key !== statusId) return;
-        merged.set(effect.def.name, (merged.get(effect.def.name) ?? 0) + mod.value);
-      });
-    });
-    return [...merged.entries()].map(([name, value]) => ({ name, value }));
+    return collectTargetEffects(`empire:${statusId}`);
   }
 
   function collectTargetRecent(target) {
@@ -845,14 +877,7 @@
   }
 
   function collectTargetArchived(target) {
-    let total = 0;
-    game.recent.forEach((entry) => {
-      if (recentAge(entry) < RECENT_MONTHS) return;
-      entry.mods.forEach((mod) => {
-        if (mod.target === target) total += mod.value;
-      });
-    });
-    return total;
+    return game.recentArchive?.[target] ?? 0;
   }
 
   function collectTargetEffects(target) {
@@ -869,15 +894,135 @@
   const factionTotal = (id) =>
     Object.prototype.hasOwnProperty.call(game.groups, id) ? game.groups[id] : null;
 
-  function statusMarkup(status) {
+  let targetRenderCache = new Map();
+
+  function targetDetailStats(target) {
+    let stats = targetRenderCache.get(target);
+    if (!stats) {
+      stats = {
+        recent: collectTargetRecent(target),
+        effects: collectTargetEffects(target),
+        archived: collectTargetArchived(target),
+      };
+      targetRenderCache.set(target, stats);
+    }
+    return stats;
+  }
+
+  const foldCleanups = new WeakMap();
+  const foldFrames = new WeakMap();
+  const FOLD_ANCESTOR_SEL = '.status__detail, .org__detail, .panel__fold';
+
+  function clearFoldAsync(el) {
+    const cleanup = foldCleanups.get(el);
+    if (cleanup) cleanup();
+    const frames = foldFrames.get(el);
+    if (frames) {
+      frames.forEach((id) => cancelAnimationFrame(id));
+      foldFrames.delete(el);
+    }
+    foldCleanups.delete(el);
+  }
+
+  function applyFoldOpenNow(el) {
+    if (!el) return;
+    clearFoldAsync(el);
+    el.inert = false;
+    if (SUPPORTS_FOLD_CALC_SIZE) {
+      el.style.maxHeight = '';
+      el.style.height = 'auto';
+    } else {
+      el.style.height = '';
+      el.style.maxHeight = 'none';
+    }
+  }
+
+  function applyFoldClosedNow(el) {
+    if (!el) return;
+    clearFoldAsync(el);
+    el.inert = true;
+    if (SUPPORTS_FOLD_CALC_SIZE) {
+      el.style.maxHeight = '';
+      el.style.height = '0px';
+    } else {
+      el.style.height = '';
+      el.style.maxHeight = '0px';
+    }
+  }
+
+  function watchFoldEnd(el, onDone) {
+    let timer = 0;
+    const prop = SUPPORTS_FOLD_CALC_SIZE ? 'height' : 'max-height';
+    const finish = (event) => {
+      if (event && (event.target !== el || event.propertyName !== prop)) return;
+      cleanup();
+      onDone();
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      el.removeEventListener('transitionend', finish);
+      if (foldCleanups.get(el) === cleanup) foldCleanups.delete(el);
+    };
+    foldCleanups.set(el, cleanup);
+    el.addEventListener('transitionend', finish);
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    timer = setTimeout(() => finish(null), reduced ? 30 : 360);
+  }
+
+  function openFold(el) {
+    if (!el) return;
+    clearFoldAsync(el);
+    el.inert = false;
+
+    let ancestor = el.parentElement?.closest(FOLD_ANCESTOR_SEL);
+    while (ancestor) {
+      if (SUPPORTS_FOLD_CALC_SIZE) ancestor.style.height = 'auto';
+      else if (ancestor.style.maxHeight !== '0px') ancestor.style.maxHeight = 'none';
+      ancestor = ancestor.parentElement?.closest(FOLD_ANCESTOR_SEL);
+    }
+
+    if (SUPPORTS_FOLD_CALC_SIZE) {
+      el.style.maxHeight = '';
+      el.style.height = 'auto';
+      return;
+    }
+
+    const target = el.scrollHeight;
+    el.style.maxHeight = target + 'px';
+    watchFoldEnd(el, () => {
+      if (!el.inert) el.style.maxHeight = 'none';
+    });
+  }
+
+  function closeFold(el) {
+    if (!el) return;
+    clearFoldAsync(el);
+    el.inert = true;
+
+    if (SUPPORTS_FOLD_CALC_SIZE) {
+      el.style.maxHeight = '';
+      el.style.height = '0px';
+      return;
+    }
+
+    const current = el.getBoundingClientRect().height;
+    el.style.maxHeight = Math.max(0, current) + 'px';
+    const first = requestAnimationFrame(() => {
+      const second = requestAnimationFrame(() => {
+        foldFrames.delete(el);
+        if (!el.inert) return;
+        el.style.maxHeight = '0px';
+        watchFoldEnd(el, () => { el.style.maxHeight = '0px'; });
+      });
+      foldFrames.set(el, [second]);
+    });
+    foldFrames.set(el, [first]);
+  }
+
+  function statusDetailInnerMarkup(status) {
     const value = game.empire[status.id];
-    const tier = TIERS[tierIndex(value)];
+    const { recent: recentMods, effects: effectMods, archived } = targetDetailStats(`empire:${status.id}`);
     const valueCls = (v) => (v > 0 ? 'is-pos' : v < 0 ? 'is-neg' : 'is-zero');
-
-    const recentMods = collectStatusRecent(status.id);
-    const effectMods = collectStatusEffects(status.id);
-
-    const archived = collectStatusArchived(status.id);
 
     let recentRows = recentMods.map((mod) => `
       <li class="mods__row">
@@ -903,11 +1048,26 @@
         </li>`).join('')
       : '<li class="mods__empty">暂无生效效果</li>';
 
-    const totalCls = valueCls(value);
+    return `
+      <div class="status__detail-inner">
+        <p class="detail-title">近期影响</p>
+        <ul class="mods">${recentRows}</ul>
+        <p class="detail-title detail-title--sub">生效效果</p>
+        <ul class="mods">${effectRows}</ul>
+        <div class="mods__total">
+          <span>总修正</span>
+          <span class="mods__value ${valueCls(value)}">${signed(value)}</span>
+        </div>
+      </div>`;
+  }
+
+  function statusMarkup(status, open = false) {
+    const value = game.empire[status.id];
+    const tier = TIERS[tierIndex(value)];
 
     return `
-      <section class="status" data-id="${status.id}" style="--c:${tier.color}">
-        <button class="status__head" type="button" aria-expanded="false" aria-controls="detail-${status.id}">
+      <section class="status${open ? ' is-open' : ''}" data-id="${status.id}" style="--c:${tier.color}">
+        <button class="status__head" type="button" aria-expanded="${open}" aria-controls="detail-${status.id}">
           <span class="status__icon"><svg><use href="#i-${status.icon}"/></svg></span>
           <span class="status__main">
             <span class="status__row">
@@ -919,18 +1079,7 @@
           </span>
           <span class="status__chevron"><svg><use href="#i-chevron"/></svg></span>
         </button>
-        <div class="status__detail" id="detail-${status.id}" role="region" aria-label="${status.name}修正构成">
-          <div class="status__detail-inner">
-            <p class="detail-title">近期影响</p>
-            <ul class="mods">${recentRows}</ul>
-            <p class="detail-title detail-title--sub">生效效果</p>
-            <ul class="mods">${effectRows}</ul>
-            <div class="mods__total">
-              <span>总修正</span>
-              <span class="mods__value ${totalCls}">${signed(value)}</span>
-            </div>
-          </div>
-        </div>
+        <div class="status__detail" id="detail-${status.id}" role="region" aria-label="${status.name}修正构成" style="max-height: 0px">${open ? statusDetailInnerMarkup(status) : ''}</div>
       </section>`;
   }
 
@@ -948,7 +1097,7 @@
       </li>`).join('');
 
     return `
-      <section class="status status--events" data-id="events">
+      <section class="status status--events is-open" data-id="events">
         <button class="status__head" type="button" aria-expanded="true" aria-controls="detail-events">
           <span class="status__icon"><svg><use href="#i-scroll"/></svg></span>
           <span class="status__main">
@@ -969,51 +1118,46 @@
       </section>`;
   }
   let statusInitialized = false;
+  let revealStatusTimer = 0;
 
   function renderStatuses() {
     const list = $('#status-list');
-    const openIds = $$('.status.is-open', list).map((el) => el.dataset.id);
-    list.innerHTML = STATUSES.map(statusMarkup).join('') + eventsRowMarkup();
-
-    const toOpen = (statusInitialized ? openIds : [STATUSES[0].id]).filter((id) => id !== 'events');
+    const previous = $$('.status.is-open', list).map((el) => el.dataset.id);
+    const toOpen = new Set((statusInitialized ? previous : [STATUSES[0].id]).filter((id) => id !== 'events'));
     statusInitialized = true;
-    toOpen.forEach((id) => {
-      const section = list.querySelector(`.status[data-id="${id}"]`);
-      if (!section) return;
-      section.classList.add('is-open');
-      section.querySelector('.status__head').setAttribute('aria-expanded', 'true');
-      section.querySelector('.status__detail').style.maxHeight = 'none';
-    });
+    list.innerHTML = STATUSES.map((status) => statusMarkup(status, toOpen.has(status.id))).join('') + eventsRowMarkup();
 
-    const eventsRow = list.querySelector('.status[data-id="events"]');
-    if (eventsRow) {
-      eventsRow.classList.add('is-open');
-      eventsRow.querySelector('.status__head').setAttribute('aria-expanded', 'true');
-      eventsRow.querySelector('.status__detail').style.maxHeight = 'none';
-    }
+    $$('.status', list).forEach((section) => {
+      const detail = $('.status__detail', section);
+      if (section.dataset.id === 'events' || toOpen.has(section.dataset.id)) applyFoldOpenNow(detail);
+      else applyFoldClosedNow(detail);
+    });
+  }
+
+  function ensureStatusDetail(section) {
+    const detail = $('.status__detail', section);
+    const status = STATUSES.find((item) => item.id === section.dataset.id);
+    if (detail && status && !detail.innerHTML) detail.innerHTML = statusDetailInnerMarkup(status);
+    return detail;
   }
 
   function toggleStatus(section) {
     if (!section) return;
     const head = $('.status__head', section);
-    const detail = $('.status__detail', section);
     const willOpen = !section.classList.contains('is-open');
 
+    clearTimeout(revealStatusTimer);
     section.classList.toggle('is-open', willOpen);
     head.setAttribute('aria-expanded', String(willOpen));
 
     if (willOpen) {
-      detail.style.maxHeight = detail.scrollHeight + 'px';
-      detail.addEventListener('transitionend', function onEnd(event) {
-        if (event.propertyName !== 'max-height' || event.target !== detail) return;
-        detail.removeEventListener('transitionend', onEnd);
-        if (section.classList.contains('is-open')) detail.style.maxHeight = 'none';
-      });
-      setTimeout(() => revealStatus(section), 360);
+      const detail = ensureStatusDetail(section);
+      openFold(detail);
+      revealStatusTimer = setTimeout(() => {
+        if (section.isConnected) revealStatus(section);
+      }, 360);
     } else {
-      detail.style.maxHeight = detail.scrollHeight + 'px';
-      void detail.offsetHeight;
-      detail.style.maxHeight = '0px';
+      closeFold($('.status__detail', section));
     }
   }
 
@@ -1058,12 +1202,24 @@
       </li>`).join('');
   }
 
-  function electorCards() {
+  const orgOpenMemberIds = new Map();
+
+  function captureOrgOpenMembers(panel) {
+    const orgId = panel?.dataset.id;
+    const detail = panel ? $('.org__detail', panel) : null;
+    if (!orgId || !detail || !detail.querySelector('.member-cards')) return;
+    const open = new Set($$('.faction.is-open', detail).map((card) => card.dataset.id));
+    orgOpenMemberIds.set(orgId, open);
+  }
+
+  function electorCards(openMembers = new Set()) {
     return `<div class="member-cards">${game.electors.map((elector) => {
       const loyalty = LOYALTY[loyaltyBand(elector.loyalty)];
+      const cardId = `elector-${elector.id}`;
+      const open = openMembers.has(cardId);
       return `
-        <article class="faction faction--member" data-id="elector-${elector.id}">
-          <button class="faction__head" type="button" aria-expanded="false" aria-controls="elector-detail-${elector.id}">
+        <article class="faction faction--member${open ? ' is-open' : ''}" data-id="${cardId}">
+          <button class="faction__head" type="button" aria-expanded="${open}" aria-controls="elector-detail-${elector.id}">
             <span class="faction__top">
               <span class="faction__name">${elector.name}</span>
               <span class="faction__group">选帝侯</span>
@@ -1076,16 +1232,20 @@
             target: 'group:*electors',
             total: elector.satisfaction,
             detailId: `elector-detail-${elector.id}`,
+            open,
           })}
         </article>`;
     }).join('')}</div>`;
   }
 
-  function cultCards() {
+  function cultCards(openMembers = new Set()) {
     const value = game.groups.cults ?? 0;
-    return `<div class="member-cards">${CULT_MEMBERS.map((name, index) => `
-      <article class="faction faction--member" data-id="cult-${index}">
-        <button class="faction__head" type="button" aria-expanded="false" aria-controls="cult-detail-${index}">
+    return `<div class="member-cards">${CULT_MEMBERS.map((name, index) => {
+      const cardId = `cult-${index}`;
+      const open = openMembers.has(cardId);
+      return `
+      <article class="faction faction--member${open ? ' is-open' : ''}" data-id="${cardId}">
+        <button class="faction__head" type="button" aria-expanded="${open}" aria-controls="cult-detail-${index}">
           <span class="faction__top">
             <span class="faction__name">${name}</span>
             <span class="faction__group">教派</span>
@@ -1097,11 +1257,20 @@
           target: 'group:cults',
           total: value,
           detailId: `cult-detail-${index}`,
+          open,
         })}
-      </article>`).join('')}</div>`;
+      </article>`;
+    }).join('')}</div>`;
   }
 
-  function orgMarkup(org) {
+  function orgDetailContent(org, openMembers = new Set()) {
+    const detail = DETAILS[org.detail];
+    if (org.id === 'electors') return electorCards(openMembers);
+    if (org.id === 'cults') return cultCards(openMembers);
+    return `<ul class="members">${memberRows(detail.unit, detail.rows, detail.gauge)}</ul>`;
+  }
+
+  function orgMarkup(org, open = false, openMembers = new Set()) {
     const detail = org.detail ? DETAILS[org.detail] : null;
     const meta = org.influence ? influenceMarkup(org.influence) : `<span class="faction__tag">${org.tag ?? ''}</span>`;
 
@@ -1113,13 +1282,13 @@
     }
 
     return `
-      <section class="panel panel--org" data-id="${org.id}">
+      <section class="panel panel--org${open ? ' is-open' : ''}" data-id="${org.id}">
         <header class="panel__head">
           <svg class="panel__icon"><use href="#i-${org.icon}"/></svg>
           <h2 class="panel__title">${org.name}</h2>
           <span class="panel__en">${org.en}</span>
           ${detail ? `
-          <button class="org__toggle" type="button" aria-expanded="false"
+          <button class="org__toggle" type="button" aria-expanded="${open}"
                   aria-controls="org-detail-${org.id}" aria-label="展开${org.name}名单">
             <svg><use href="#i-chevron"/></svg>
           </button>` : ''}
@@ -1132,23 +1301,13 @@
           ${status}
           ${org.id === 'council' ? '' : motionRows(org.id)}
         </div>
-        ${detail ? `
-        <div class="org__detail" id="org-detail-${org.id}">
-          ${org.id === 'electors'
-            ? electorCards()
-            : org.id === 'cults'
-              ? cultCards()
-              : `<ul class="members">${memberRows(detail.unit, detail.rows, detail.gauge)}</ul>`}
-        </div>` : ''}
+        ${detail ? `<div class="org__detail" id="org-detail-${org.id}" style="max-height: 0px">${open ? orgDetailContent(org, openMembers) : ''}</div>` : ''}
       </section>`;
   }
 
-  function cardDetailMarkup({ target, total, detailId }) {
+  function cardDetailInnerMarkup(target, total) {
     const valueCls = (v) => (v > 0 ? 'is-pos' : v < 0 ? 'is-neg' : 'is-zero');
-
-    const recentMods = collectTargetRecent(target);
-    const effectMods = collectTargetEffects(target);
-    const archived = collectTargetArchived(target);
+    const { recent: recentMods, effects: effectMods, archived } = targetDetailStats(target);
 
     let recentRows = recentMods.map((mod) => `
       <li class="mods__row">
@@ -1182,22 +1341,25 @@
          </div>`;
 
     return `
-      <div class="faction__detail" id="${detailId}">
-        <div class="faction__detail-inner">
-          <p class="detail-title">近期影响</p>
-          <ul class="mods">${recentRows}</ul>
-          <p class="detail-title detail-title--sub">生效效果</p>
-          <ul class="mods">${effectRows}</ul>
-          ${totalBlock}
-        </div>
+      <div class="faction__detail-inner">
+        <p class="detail-title">近期影响</p>
+        <ul class="mods">${recentRows}</ul>
+        <p class="detail-title detail-title--sub">生效效果</p>
+        <ul class="mods">${effectRows}</ul>
+        ${totalBlock}
       </div>`;
   }
 
-  function factionDetailMarkup(item) {
+  function cardDetailMarkup({ target, total, detailId, open = false }) {
+    return `<div class="faction__detail" id="${detailId}" data-target="${target}" data-total="${total ?? ''}" style="max-height: 0px"${open ? '' : ' inert'}>${open ? cardDetailInnerMarkup(target, total) : ''}</div>`;
+  }
+
+  function factionDetailMarkup(item, open = false) {
     return cardDetailMarkup({
       target: `group:${item.id}`,
       total: factionTotal(item.id),
       detailId: `faction-detail-${item.id}`,
+      open,
     });
   }
 
@@ -1217,48 +1379,29 @@
           </span>
           ${status}
         </button>
-        ${factionDetailMarkup(item)}
+        ${factionDetailMarkup(item, open)}
         ${motionRows(item.id)}
       </article>`;
   }
 
   function renderOrgs() {
     const list = $('#org-list');
-    const openIds = $$('.panel--org.is-open', list).map((el) => el.dataset.id);
-    const openMembers = $$('.panel--org .faction.is-open', list).map((el) => ({
-      org: el.closest('.panel--org')?.dataset.id,
-      member: el.dataset.id,
-    }));
-    list.innerHTML = ORGS.map(orgMarkup).join('');
+    const openIds = new Set($$('.panel--org.is-open', list).map((el) => el.dataset.id));
+    $$('.panel--org', list).forEach(captureOrgOpenMembers);
+    list.innerHTML = ORGS.map((org) => orgMarkup(org, openIds.has(org.id), orgOpenMemberIds.get(org.id))).join('');
 
     $$('.panel--org', list).forEach((panel) => {
-      const head = $('.panel__head', panel);
-      const toggle = $('.org__toggle', panel);
-      const open = () => toggleOrg(panel);
-      toggle.addEventListener('click', open);
-      head.addEventListener('click', (event) => {
-        if (event.target.closest('.org__toggle')) return;
-        open();
+      const detail = $('.org__detail', panel);
+      if (!panel.classList.contains('is-open')) {
+        applyFoldClosedNow(detail);
+        return;
+      }
+      applyFoldOpenNow(detail);
+      $$('.faction', detail).forEach((card) => {
+        const cardDetail = card.querySelector('.faction__detail');
+        if (card.classList.contains('is-open')) applyFoldOpenNow(cardDetail);
+        else applyFoldClosedNow(cardDetail);
       });
-    });
-
-    openIds.forEach((id) => {
-      const panel = list.querySelector(`.panel--org[data-id="${id}"]`);
-      if (!panel) return;
-      panel.classList.add('is-open');
-      panel.querySelector('.org__toggle').setAttribute('aria-expanded', 'true');
-      panel.querySelector('.org__detail').style.maxHeight = 'none';
-    });
-
-    openMembers.forEach(({ org, member }) => {
-      if (!org || !member) return;
-      const card = list.querySelector(`.panel--org[data-id="${org}"] .faction[data-id="${member}"]`);
-      if (!card) return;
-      card.classList.add('is-open');
-      const head = card.querySelector('.faction__head');
-      if (head) head.setAttribute('aria-expanded', 'true');
-      const detail = card.querySelector('.faction__detail');
-      if (detail) detail.style.maxHeight = 'none';
     });
   }
 
@@ -1271,29 +1414,33 @@
         .map((item) => game.groups[item.id]);
       avgBox.innerHTML = satisfactionMarkup(average(scores), true);
     }
-    const openIds = $$('.faction.is-open', list).map((el) => el.dataset.id);
-    list.innerHTML = FACTIONS.map((item) => cardMarkup(item, openIds.includes(item.id))).join('');
-    $$('.faction.is-open .faction__detail', list).forEach((detail) => {
-      detail.style.maxHeight = 'none';
+    const openIds = new Set($$('.faction.is-open', list).map((el) => el.dataset.id));
+    list.innerHTML = FACTIONS.map((item) => cardMarkup(item, openIds.has(item.id))).join('');
+    $$('.faction', list).forEach((card) => {
+      const detail = card.querySelector('.faction__detail');
+      if (card.classList.contains('is-open')) applyFoldOpenNow(detail);
+      else applyFoldClosedNow(detail);
     });
   }
 
   function renderDate() {
-    $('#era-year').textContent = game.year;
-    $('#era-month').textContent = game.month;
-    $('#turn-round').textContent = `第 ${game.turn} 回合`;
+    setText($('#era-year'), game.year);
+    setText($('#era-month'), game.month);
+    setText($('#turn-round'), `第 ${game.turn} 回合`);
 
     const blocked = game.pendingEvents.length > 0;
     const advance = $('#advance');
     advance.classList.toggle('is-blocked', blocked);
     advance.setAttribute('aria-disabled', String(blocked));
 
-    $('#turn-next').textContent = blocked
+    setText($('#turn-next'), blocked
       ? `待处理事件 ${game.pendingEvents.length} 件`
-      : `下一月 · ${game.month === 12 ? game.year + 1 : game.year} 年 ${game.month === 12 ? 1 : game.month + 1} 月`;
+      : `下一月 · ${game.month === 12 ? game.year + 1 : game.year} 年 ${game.month === 12 ? 1 : game.month + 1} 月`);
   }
 
   function renderAll() {
+    compactRecent();
+    targetRenderCache = new Map();
     renderDate();
     renderStatuses();
     renderOrgs();
@@ -1304,28 +1451,33 @@
     if ($('#army')?.classList.contains('is-open')) renderArmyPage();
   }
 
-  function toggleOrg(panel) {
+  function ensureOrgDetail(panel) {
     const detail = $('.org__detail', panel);
+    const org = ORGS.find((item) => item.id === panel.dataset.id);
+    if (detail && org && !detail.innerHTML) {
+      detail.innerHTML = orgDetailContent(org, orgOpenMemberIds.get(org.id));
+      $$('.faction', detail).forEach((card) => {
+        const cardDetail = card.querySelector('.faction__detail');
+        if (card.classList.contains('is-open')) applyFoldOpenNow(cardDetail);
+        else applyFoldClosedNow(cardDetail);
+      });
+    }
+    return detail;
+  }
+
+  function toggleOrg(panel) {
+    if (!panel) return;
     const toggle = $('.org__toggle', panel);
-    if (!detail) return;
+    const hasDetail = Boolean($('.org__detail', panel));
+    if (!hasDetail) return;
     const willOpen = !panel.classList.contains('is-open');
 
-    // 三个机构面板彼此独立，打开 / 收起一个不影响其它面板
+    if (!willOpen) captureOrgOpenMembers(panel);
     panel.classList.toggle('is-open', willOpen);
-    toggle.setAttribute('aria-expanded', String(willOpen));
+    if (toggle) toggle.setAttribute('aria-expanded', String(willOpen));
 
-    if (willOpen) {
-      detail.style.maxHeight = detail.scrollHeight + 'px';
-      detail.addEventListener('transitionend', function onEnd(event) {
-        if (event.propertyName !== 'max-height' || event.target !== detail) return;
-        detail.removeEventListener('transitionend', onEnd);
-        if (panel.classList.contains('is-open')) detail.style.maxHeight = 'none';
-      });
-    } else {
-      detail.style.maxHeight = detail.scrollHeight + 'px';
-      void detail.offsetHeight;
-      detail.style.maxHeight = '0px';
-    }
+    if (willOpen) openFold(ensureOrgDetail(panel));
+    else closeFold($('.org__detail', panel));
   }
 
   /* ───────────── 效果系统：修正目标 ───────────── */
@@ -1351,7 +1503,12 @@
     },
   ];
 
+  let targetOptionsCache = { key: '', html: '' };
+
   const targetOptions = () => {
+    const unitKey = `${game.armyUnits.map((u) => `${u.uid}|${u.code}|${u.name}`).join(',')};${game.allyUnits.map((u) => `${u.uid}|${u.code}|${u.name}`).join(',')}`;
+    if (unitKey === targetOptionsCache.key && targetOptionsCache.html) return targetOptionsCache.html;
+
     const groups = [...TARGET_GROUPS];
 
     if (game.armyUnits.length) {
@@ -1375,10 +1532,12 @@
       });
     }
 
-    return groups.map((group) =>
-      `<optgroup label="${group.label}">${group.items.map(([value, label]) =>
-        `<option value="${value}">${label}</option>`).join('')}</optgroup>`
+    const html = groups.map((group) =>
+      `<optgroup label="${escAttr(group.label)}">${group.items.map(([value, label]) =>
+        `<option value="${escAttr(value)}">${escAttr(label)}</option>`).join('')}</optgroup>`
     ).join('');
+    targetOptionsCache = { key: unitKey, html };
+    return html;
   };
 
   function targetLabel(target) {
@@ -1937,7 +2096,6 @@
     if (!mission) return;
     game.envoy.missions = game.envoy.missions.filter((item) => item !== mission);
     if (withNotify) notify('使团归国', mission.missionName);
-    if ($('#envoy')?.classList.contains('is-open')) renderEnvoyPage();
   }
 
   function fireEnvoyEvent(mission) {
@@ -1978,8 +2136,6 @@
     if (!mission) return;
     game.royalActions = game.royalActions.filter((item) => item !== mission);
     if (withNotify) notify('行动结束', mission.actionName);
-    if ($('#royal')?.classList.contains('is-open')) renderRoyalPage();
-    if ($('#army')?.classList.contains('is-open')) renderArmyPage();
   }
 
   function fireRoyalEvent(mission) {
@@ -2063,6 +2219,7 @@
   function settle() {
     if (settling) return;
     settling = true;
+    compactRecent();
 
     for (let i = 0; i < 40; i += 1) {
       let changed = false;
@@ -2075,9 +2232,7 @@
 
     settling = false;
     renderAll();
-    renderWorkbenchLists();
-    renderEventList();
-    renderMotionList();
+    renderActiveWorkbenchTab();
   }
 
   function activate(def) {
@@ -2110,6 +2265,7 @@
       game.month = 1;
       game.year += 1;
     }
+    compactRecent();
 
     if ((game.year * 12 + game.month) % 3 === 1) {
       const before = game.actionPoints;
@@ -2285,10 +2441,9 @@
 
     saveDefinitions();
     resetWorkbenchForm();
-    renderWorkbenchLists();
     toast(wasEditing ? `已更新「${def.name}」` : `已保存「${def.name}」`);
 
-    if (apply) activate(def);
+    if (apply && activate(def)) return;
     settle();
   }
 
@@ -2312,9 +2467,9 @@
   }
 
   function renderWorkbenchLists() {
-    if (!IS_DEV) return;
+    if (!isWorkbenchVisible()) return;
     const query = $('#def-search')?.value ?? '';
-    const filteredDefs = game.definitions.filter((def) => matchQuery([
+    const filteredDefs = filterByTokens(game.definitions, query, (def) => [
       def.code,
       def.name,
       durationLabel(def.months),
@@ -2323,10 +2478,10 @@
       describeGroups(def.vetoGroups),
       describeGroups(def.endGroups),
       modsLabel(def.mods),
-    ].join(' '), query));
+    ].join(' '));
 
     libraryCount('#def-count', filteredDefs.length, game.definitions.length, query);
-    $('#active-count').textContent = game.active.length;
+    setText($('#active-count'), game.active.length);
 
     $('#def-list').innerHTML = filteredDefs.length
       ? filteredDefs.map((def) => `
@@ -2459,11 +2614,38 @@
     reader.readAsText(file);
   }
 
+  function isWorkbenchVisible() {
+    const panel = $('#workbench');
+    return IS_DEV && Boolean(panel && !panel.hidden);
+  }
+
+  function activeWorkbenchTab() {
+    return $('.wb__tab.is-active[data-tab]')?.dataset.tab
+      || $('.wb__panel:not([hidden])')?.dataset.panel
+      || 'effect';
+  }
+
+  function renderActiveWorkbenchTab() {
+    if (!isWorkbenchVisible()) return;
+    const renderers = {
+      effect: renderWorkbenchLists,
+      event: renderEventList,
+      motion: renderMotionList,
+      edict: renderEdictList,
+      diplomacy: renderDiplomacyList,
+      action: renderActionList,
+      army: renderArmyList,
+      allies: renderAllyList,
+    };
+    (renderers[activeWorkbenchTab()] || renderWorkbenchLists)();
+  }
+
   function switchWorkbenchTab(name) {
     $$('.wb__tab[data-tab]').forEach((tab) => tab.classList.toggle('is-active', tab.dataset.tab === name));
     $$('.wb__panel').forEach((panel) => {
       panel.hidden = panel.dataset.panel !== name;
     });
+    renderActiveWorkbenchTab();
   }
 
   function initWorkbench() {
@@ -2474,7 +2656,7 @@
     const setOpen = (open) => {
       panel.hidden = !open;
       toggle.setAttribute('aria-expanded', String(open));
-      if (open) { renderWorkbenchLists(); renderEventList(); }
+      if (open) renderActiveWorkbenchTab();
     };
 
     toggle.addEventListener('click', () => setOpen(panel.hidden));
@@ -2566,8 +2748,6 @@
       if (!optionSelect) return;
       optionSelect.innerHTML = eventOptionOptions(select.value, 0);
     });
-
-    renderWorkbenchLists();
   }
 
   /* ───────────── 事件系统 ───────────── */
@@ -2889,7 +3069,6 @@
 
     saveEvents();
     resetEventForm();
-    renderEventList();
     toast(wasEditing ? `已更新事件「${def.code}」` : `已保存事件「${def.code}」`);
     settle();
   }
@@ -2923,10 +3102,10 @@
   }
 
   function renderEventList() {
-    if (!$('#ev-list')) return;
+    if (!$('#ev-list') || !isWorkbenchVisible()) return;
 
     const query = $('#ev-search')?.value ?? '';
-    const filteredEvents = game.events.filter((ev) => matchQuery([
+    const filteredEvents = filterByTokens(game.events, query, (ev) => [
       ev.code,
       ev.name,
       ev.text,
@@ -2938,7 +3117,7 @@
         ...(opt.conditions ?? []).map(describeCondition),
         ...(opt.effects ?? []).map((eff) => `${eff.name} ${eff.code}`),
       ]),
-    ].join(' '), query));
+    ].join(' '));
 
     libraryCount('#ev-count', filteredEvents.length, game.events.length, query);
     $('#ev-list').innerHTML = filteredEvents.length
@@ -3187,8 +3366,6 @@
         renderEventList();
       }
     });
-
-    renderEventList();
   }
 
   /* ───────────── 动议系统 ───────────── */
@@ -3377,7 +3554,6 @@
 
     saveMotions();
     resetMotionForm();
-    renderMotionList();
     toast(wasEditing ? `已更新动议「${def.code}」` : `已保存动议「${def.code}」`);
     settle();
   }
@@ -3418,10 +3594,10 @@
   }
 
   function renderMotionList() {
-    if (!$('#mo-list')) return;
+    if (!$('#mo-list') || !isWorkbenchVisible()) return;
 
     const query = $('#mo-search')?.value ?? '';
-    const filteredMotions = game.motions.filter((motion) => matchQuery([
+    const filteredMotions = filterByTokens(game.motions, query, (motion) => [
       motion.code,
       motion.name,
       motion.text,
@@ -3434,7 +3610,7 @@
         ...(opt.effects ?? []).map((eff) => `${eff.name} ${eff.code}`),
       ]),
       ...(motion.expiryEffects ?? []).map((eff) => `${eff.name} ${eff.code}`),
-    ].join(' '), query));
+    ].join(' '));
 
     libraryCount('#mo-count', filteredMotions.length, game.motions.length, query);
     $('#mo-list').innerHTML = filteredMotions.length
@@ -3649,8 +3825,6 @@
         renderMotionList();
       }
     });
-
-    renderMotionList();
   }
 
   /* ───────────── 诏令系统 ───────────── */
@@ -3760,7 +3934,6 @@
     settle();
 
     if (eventQueued) openEventModal(event);
-    renderEdictPage();
     toast(`已颁布「${edict.name || edict.code}」`);
   }
 
@@ -3855,10 +4028,10 @@
   }
 
   function renderEdictList() {
-    if (!$('#ed-list')) return;
+    if (!$('#ed-list') || !isWorkbenchVisible()) return;
 
     const query = $('#ed-search')?.value ?? '';
-    const filteredEdicts = game.edicts.filter((edict) => matchQuery([
+    const filteredEdicts = filterByTokens(game.edicts, query, (edict) => [
       edict.code,
       edict.name,
       edict.tag,
@@ -3866,7 +4039,7 @@
       edict.eventCode,
       ...(edict.visible ?? []).map(describeCondition),
       ...(edict.exec ?? []).map(describeCondition),
-    ].join(' '), query));
+    ].join(' '));
 
     libraryCount('#ed-count', filteredEdicts.length, game.edicts.length, query);
     $('#ed-list').innerHTML = filteredEdicts.length
@@ -3939,8 +4112,6 @@
         if ($('#edicts').classList.contains('is-open')) renderEdictPage();
       }
     });
-
-    renderEdictList();
   }
 
   /* ───────────── 遣使列国 ───────────── */
@@ -4161,10 +4332,10 @@
   }
 
   function renderDiplomacyList() {
-    if (!$('#dp-list')) return;
+    if (!$('#dp-list') || !isWorkbenchVisible()) return;
 
     const query = $('#dp-search')?.value ?? '';
-    const filtered = game.diplomacy.filter((item) => matchQuery([
+    const filtered = filterByTokens(game.diplomacy, query, (item) => [
       item.code,
       item.name,
       item.category,
@@ -4172,7 +4343,7 @@
       item.eventCode,
       ...(item.visible ?? []).map(describeCondition),
       ...(item.exec ?? []).map(describeCondition),
-    ].join(' '), query));
+    ].join(' '));
 
     libraryCount('#dp-count', filtered.length, game.diplomacy.length, query);
 
@@ -4248,7 +4419,6 @@
     });
 
     bindLibrarySearch('#dp-search', renderDiplomacyList);
-    renderDiplomacyList();
   }
 
   /* ───────────── 皇室行动 ───────────── */
@@ -4294,7 +4464,7 @@
     token.classList.toggle('is-partial', points > 0 && points < max);
     token.classList.toggle('is-busy', points === 0);
     token.title = `行动力：${points} / ${max}`;
-    state.textContent = `${points}/${max}`;
+    setText(state, `${points}/${max}`);
 
     const visible = game.actions.filter((action) =>
       !action.visible.length || action.visible.every((cond) => checkCondition(cond, false)));
@@ -4376,7 +4546,6 @@
     });
 
     notify('行动开始', action.name || action.code);
-    renderRoyalPage();
     toast(`已发起「${action.name || action.code}」，耗时 ${action.months} 月（行动力 ${game.actionPoints}/${ACTION_POINT_MAX}）`);
     settle();
   }
@@ -4468,10 +4637,10 @@
   }
 
   function renderActionList() {
-    if (!$('#ac-list')) return;
+    if (!$('#ac-list') || !isWorkbenchVisible()) return;
 
     const query = $('#ac-search')?.value ?? '';
-    const filtered = game.actions.filter((item) => matchQuery([
+    const filtered = filterByTokens(game.actions, query, (item) => [
       item.code,
       item.name,
       item.category,
@@ -4479,7 +4648,7 @@
       item.eventCode,
       ...(item.visible ?? []).map(describeCondition),
       ...(item.exec ?? []).map(describeCondition),
-    ].join(' '), query));
+    ].join(' '));
 
     libraryCount('#ac-count', filtered.length, game.actions.length, query);
 
@@ -4540,7 +4709,6 @@
     });
 
     bindLibrarySearch('#ac-search', renderActionList);
-    renderActionList();
   }
 
   function initRoyal() {
@@ -4793,12 +4961,12 @@
   }
 
   function renderArmyList() {
-    if (!$('#au-list')) return;
+    if (!$('#au-list') || !isWorkbenchVisible()) return;
 
     const query = $('#au-search')?.value ?? '';
-    const filtered = game.armyUnits.filter((unit) => matchQuery([
+    const filtered = filterByTokens(game.armyUnits, query, (unit) => [
       unit.name, unit.type, unit.strength, unit.training, String(unit.combat),
-    ].join(' '), query));
+    ].join(' '));
 
     libraryCount('#au-count', filtered.length, game.armyUnits.length, query);
 
@@ -4879,12 +5047,12 @@
   }
 
   function renderAllyList() {
-    if (!$('#al-list')) return;
+    if (!$('#al-list') || !isWorkbenchVisible()) return;
 
     const query = $('#al-search')?.value ?? '';
-    const filtered = game.allyUnits.filter((unit) => matchQuery([
+    const filtered = filterByTokens(game.allyUnits, query, (unit) => [
       unit.name, unit.faction, unit.difficulty, String(unit.combat),
-    ].join(' '), query));
+    ].join(' '));
 
     libraryCount('#al-count', filtered.length, game.allyUnits.length, query);
 
@@ -5066,8 +5234,6 @@
 
     bindLibrarySearch('#au-search', renderArmyList);
     bindLibrarySearch('#al-search', renderAllyList);
-    renderArmyList();
-    renderAllyList();
   }
 
   /* ───────────── 启动（舆图与顶栏在文件后半段） ───────────── */
@@ -5094,14 +5260,25 @@
     let frame = 0;
     let resizeTimer = 0;
     let hintHidden = false;
+    let vpW = vp.clientWidth;
+    let vpH = vp.clientHeight;
+    let vpRect = vp.getBoundingClientRect();
+    let previewHideTimer = 0;
+    let fullReady = false;
 
     const minScale = () => view.fit;
     const maxScale = () => Math.max(view.fit * 8, 1.2);
 
+    function syncViewportCache(withRect = false) {
+      vpW = vp.clientWidth;
+      vpH = vp.clientHeight;
+      if (withRect) vpRect = vp.getBoundingClientRect();
+    }
+
     function render() {
       canvas.style.transform =
         `translate3d(${view.x.toFixed(2)}px, ${view.y.toFixed(2)}px, 0) scale(${view.scale.toFixed(5)})`;
-      zoomLabel.textContent = Math.round((view.scale / view.fit) * 100) + '%';
+      setText(zoomLabel, Math.round((view.scale / view.fit) * 100) + '%');
     }
 
     function requestRender() {
@@ -5110,8 +5287,8 @@
     }
 
     function clampView() {
-      const vw = vp.clientWidth;
-      const vh = vp.clientHeight;
+      const vw = vpW;
+      const vh = vpH;
       const cw = view.w * view.scale;
       const ch = view.h * view.scale;
       view.x = cw <= vw ? (vw - cw) / 2 : Math.min(0, Math.max(vw - cw, view.x));
@@ -5120,8 +5297,8 @@
 
     function fitView() {
       if (!view.ready) return;
-      const vw = vp.clientWidth;
-      const vh = vp.clientHeight;
+      const vw = vpW;
+      const vh = vpH;
       if (!vw || !vh) return;
       const scale = Math.min(vw / view.w, vh / view.h);
       view.fit = scale;
@@ -5149,8 +5326,9 @@
     function applyMapSize(img) {
       const nw = img.naturalWidth;
       const nh = img.naturalHeight;
-      const vw = vp.clientWidth;
-      const vh = vp.clientHeight;
+      if (!vpW || !vpH) syncViewportCache(true);
+      const vw = vpW;
+      const vh = vpH;
       if (!nw || !nh || !vw || !vh) return;
 
       if (!view.ready) {
@@ -5171,7 +5349,6 @@
 
       if (nw === view.w && nh === view.h) return;
 
-      // 保持画面中心与视觉缩放不变
       const cx = vw / 2;
       const cy = vh / 2;
       const wx = (cx - view.x) / view.scale;
@@ -5196,19 +5373,42 @@
       hint.classList.add('is-hidden');
     }
 
-    // 先用低清图定位，高清图随后淡入
-    if (preview.complete && preview.naturalWidth) applyMapSize(preview);
-    else preview.addEventListener('load', () => applyMapSize(preview), { once: true });
-
-    if (full.complete && full.naturalWidth) {
-      full.classList.add('is-loaded');
-      applyMapSize(full);
+    function hidePreviewAfterFade() {
+      clearTimeout(previewHideTimer);
+      previewHideTimer = setTimeout(() => {
+        if (full.complete && full.naturalWidth && full.classList.contains('is-loaded')) {
+          preview?.classList.add('is-replaced');
+        }
+      }, 600);
     }
-    full.addEventListener('load', () => {
+
+    function markFullLoaded() {
+      fullReady = true;
       full.classList.add('is-loaded');
       applyMapSize(full);
+      hidePreviewAfterFade();
+    }
+
+    // 先用低清图定位，高清图随后淡入；高清图就绪后晚到的缩略图不再覆盖视图
+    if (preview && preview.complete && preview.naturalWidth) {
+      if (!fullReady) applyMapSize(preview);
+    } else if (preview) {
+      preview.addEventListener('load', () => {
+        if (!fullReady) applyMapSize(preview);
+      }, { once: true });
+    }
+
+    if (full.complete && full.naturalWidth) markFullLoaded();
+    full.addEventListener('load', markFullLoaded);
+    full.addEventListener('transitionend', (event) => {
+      if (event.propertyName !== 'opacity' || !full.classList.contains('is-loaded')) return;
+      clearTimeout(previewHideTimer);
+      preview?.classList.add('is-replaced');
     });
     full.addEventListener('error', () => {
+      clearTimeout(previewHideTimer);
+      full.classList.remove('is-loaded');
+      preview?.classList.remove('is-replaced');
       loading.classList.add('is-done');
       toast('高清舆图载入失败，暂以缩略图显示');
     });
@@ -5217,11 +5417,10 @@
     vp.addEventListener('wheel', (event) => {
       event.preventDefault();
       hideHint();
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? vp.clientHeight : 1;
-      const rect = vp.getBoundingClientRect();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? vpH : 1;
       zoomAt(
-        event.clientX - rect.left,
-        event.clientY - rect.top,
+        event.clientX - vpRect.left,
+        event.clientY - vpRect.top,
         Math.exp(-event.deltaY * unit * 0.0014)
       );
     }, { passive: false });
@@ -5233,6 +5432,7 @@
 
     vp.addEventListener('pointerdown', (event) => {
       if (event.pointerType === 'mouse' && event.button !== 0) return;
+      syncViewportCache(true);
       try { vp.setPointerCapture(event.pointerId); } catch { /* 合成事件或不支持时忽略 */ }
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       hideHint();
@@ -5261,7 +5461,7 @@
 
       if (pinch && pointers.size >= 2) {
         const [a, b] = [...pointers.values()];
-        const rect = vp.getBoundingClientRect();
+        const rect = vpRect;
         const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
         const mx = (a.x + b.x) / 2;
         const my = (a.y + b.y) / 2;
@@ -5302,19 +5502,17 @@
 
     /* 双击放大 / 复原 */
     vp.addEventListener('dblclick', (event) => {
-      const rect = vp.getBoundingClientRect();
       if (view.scale >= view.fit * 7.5) fitView();
-      else zoomAt(event.clientX - rect.left, event.clientY - rect.top, 1.9);
+      else zoomAt(event.clientX - vpRect.left, event.clientY - vpRect.top, 1.9);
     });
 
     /* 工具条 */
     $$('[data-zoom]').forEach((btn) => {
       btn.addEventListener('click', () => {
         hideHint();
-        const rect = vp.getBoundingClientRect();
         const mode = btn.dataset.zoom;
-        if (mode === 'in') zoomAt(rect.width / 2, rect.height / 2, 1.35);
-        else if (mode === 'out') zoomAt(rect.width / 2, rect.height / 2, 1 / 1.35);
+        if (mode === 'in') zoomAt(vpW / 2, vpH / 2, 1.35);
+        else if (mode === 'out') zoomAt(vpW / 2, vpH / 2, 1 / 1.35);
         else fitView();
       });
     });
@@ -5322,9 +5520,8 @@
     /* 键盘操作 */
     vp.addEventListener('keydown', (event) => {
       const panStep = 90;
-      const rect = vp.getBoundingClientRect();
-      const cx = rect.width / 2;
-      const cy = rect.height / 2;
+      const cx = vpW / 2;
+      const cy = vpH / 2;
       let handled = true;
 
       switch (event.key) {
@@ -5346,22 +5543,35 @@
       }
     });
 
-    /* 尺寸变化 */
-    const observer = new ResizeObserver(() => {
+    /* 尺寸与视口位置缓存刷新 */
+    const scheduleResizeAdjust = () => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
         if (!view.ready) return;
         if (view.userZoomed) { clampView(); requestRender(); }
         else fitView();
       }, 120);
-    });
-    observer.observe(vp);
+    };
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(() => {
+        syncViewportCache(true);
+        scheduleResizeAdjust();
+      });
+      observer.observe(vp);
+    }
+    window.addEventListener('resize', () => {
+      syncViewportCache(true);
+      scheduleResizeAdjust();
+    }, { passive: true });
+    window.addEventListener('scroll', () => {
+      vpRect = vp.getBoundingClientRect();
+    }, { capture: true, passive: true });
+    document.addEventListener('fullscreenchange', () => syncViewportCache(true));
 
     setTimeout(hideHint, 6500);
 
-    // 载入兜底：若图片始终未触发 load，仍展示缩略图
     setTimeout(() => {
-      if (!view.ready && preview.complete) applyMapSize(preview);
+      if (!view.ready && preview?.complete) applyMapSize(preview);
       loading.classList.add('is-done');
     }, 4000);
   }
@@ -5435,23 +5645,29 @@
     const toggleCardDetail = (head) => {
       const card = head.closest('.faction');
       if (!card) return;
-      const detail = card.querySelector('.faction__detail');
       const willOpen = !card.classList.contains('is-open');
       card.classList.toggle('is-open', willOpen);
       head.setAttribute('aria-expanded', String(willOpen));
-      if (!detail) return;
 
+      const orgPanel = card.closest('.panel--org');
+      if (orgPanel) {
+        const orgId = orgPanel.dataset.id;
+        if (!orgOpenMemberIds.has(orgId)) orgOpenMemberIds.set(orgId, new Set());
+        const openMembers = orgOpenMemberIds.get(orgId);
+        if (willOpen) openMembers.add(card.dataset.id);
+        else openMembers.delete(card.dataset.id);
+      }
+
+      const detail = card.querySelector('.faction__detail');
+      if (!detail) return;
       if (willOpen) {
-        detail.style.maxHeight = detail.scrollHeight + 'px';
-        detail.addEventListener('transitionend', function onEnd(event) {
-          if (event.propertyName !== 'max-height' || event.target !== detail) return;
-          detail.removeEventListener('transitionend', onEnd);
-          if (card.classList.contains('is-open')) detail.style.maxHeight = 'none';
-        });
+        if (!detail.innerHTML && detail.dataset.target) {
+          const total = detail.dataset.total === '' ? null : Number(detail.dataset.total);
+          detail.innerHTML = cardDetailInnerMarkup(detail.dataset.target, total);
+        }
+        openFold(detail);
       } else {
-        detail.style.maxHeight = detail.scrollHeight + 'px';
-        void detail.offsetHeight;
-        detail.style.maxHeight = '0px';
+        closeFold(detail);
       }
     };
 
@@ -5471,30 +5687,17 @@
     const factionsToggle = $('#factions-toggle');
     const factionsFold = $('#factions-fold');
     if (factionsPanel && factionsHead && factionsToggle && factionsFold) {
-      let factionsOpen = false;
-      factionsFold.style.maxHeight = '0px';
+      applyFoldClosedNow(factionsFold);
 
       const setFactionsOpen = (open) => {
-        factionsOpen = open;
         factionsPanel.classList.toggle('is-open', open);
         factionsToggle.setAttribute('aria-expanded', String(open));
         factionsToggle.setAttribute('aria-label', open ? '收起其它利益集团' : '展开其它利益集团');
-
-        if (open) {
-          factionsFold.style.maxHeight = factionsFold.scrollHeight + 'px';
-          factionsFold.addEventListener('transitionend', function onEnd(event) {
-            if (event.propertyName !== 'max-height' || event.target !== factionsFold) return;
-            factionsFold.removeEventListener('transitionend', onEnd);
-            if (factionsOpen) factionsFold.style.maxHeight = 'none';
-          });
-        } else {
-          factionsFold.style.maxHeight = factionsFold.scrollHeight + 'px';
-          void factionsFold.offsetHeight;
-          factionsFold.style.maxHeight = '0px';
-        }
+        if (open) openFold(factionsFold);
+        else closeFold(factionsFold);
       };
 
-      factionsHead.addEventListener('click', () => setFactionsOpen(!factionsOpen));
+      factionsHead.addEventListener('click', () => setFactionsOpen(!factionsPanel.classList.contains('is-open')));
     }
 
     $('#org-list').addEventListener('click', (event) => {
@@ -5505,14 +5708,19 @@
       }
 
       const head = event.target.closest('.faction__head');
-      if (head) toggleCardDetail(head);
+      if (head) {
+        toggleCardDetail(head);
+        return;
+      }
+
+      const panelHead = event.target.closest('.panel__head');
+      if (panelHead) toggleOrg(panelHead.closest('.panel--org'));
     });
   }
 
   /* ───────────── 启动 ───────────── */
 
   renderTierLegend();
-  renderAll();
   bindPanels();
   if (IS_DEV) {
     bindLibrarySearch('#def-search', renderWorkbenchLists);
@@ -5531,6 +5739,6 @@
   initArmy();
   initMap();
   initActions();
-  // 启动后先结算一次：种子 / 存档中条件已满足的效果、事件、动议立即触发
+  // 初始化完成后统一结算并完整渲染一次：种子 / 存档中条件已满足的效果、事件、动议立即触发
   settle();
 })();

@@ -1,6 +1,6 @@
 /* ============================================================
    帝国编年 · 事件与效果路线图（tree.html）
-   只读取 content/ekf-content.js 的 window.__EKF_CONTENT__ 正式种子。
+   以 content/ekf-content.js 的 window.__EKF_CONTENT__ 为正式种子，支持带版本基线的本地草稿。
    图形：矩形=事件，圆=效果，向右三角=诏令/外交/皇室行动，
         向右半圆=动议，菱形=小条件，箭头=条件/因果，× = 否决/取消。
    形状上只显示名字；点按形状或菱形在右侧展开详细信息。
@@ -12,61 +12,375 @@
     ? window.__EKF_CONTENT__
     : {};
   const DRAFT_KEY = 'ekf.tree.draft.v1';
+  const DRAFT_SCHEMA_VERSION = 2;
+  const DRAFT_SAVE_DEBOUNCE = 400;
   const SEED_ARRAY_KEYS = ['effects', 'events', 'motions', 'edicts', 'diplomacy', 'actions', 'armyTypes', 'allyFactions', 'armyUnits', 'allyUnits'];
+  const SVG_NS = 'http://www.w3.org/2000/svg';
   const cloneData = (value) => JSON.parse(JSON.stringify(value));
+  const isPlainObject = (value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  };
+  const arr = (value) => (Array.isArray(value) ? value : []);
+  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const normalizeSeed = (value) => {
-    const out = (value && typeof value === 'object' && !Array.isArray(value)) ? value : {};
+    const out = isPlainObject(value) ? value : {};
     SEED_ARRAY_KEYS.forEach((key) => { if (!Array.isArray(out[key])) out[key] = []; });
     if (!out.format) out.format = 'ekf-content';
     if (!out.version) out.version = 1;
+    ensureInlineEffectCodes(out);
     return out;
   };
-  let draft = null;
-  try {
-    const rawDraft = localStorage.getItem(DRAFT_KEY);
-    if (rawDraft) {
-      const parsed = JSON.parse(rawDraft);
-      if (parsed && parsed.content && typeof parsed.content === 'object' && !Array.isArray(parsed.content)) draft = parsed;
-    }
-  } catch { draft = null; }
-  const usingDraft = Boolean(draft);
-  const seed = normalizeSeed(cloneData(usingDraft ? draft.content : RAW_SEED));
-  const manualPositions = (usingDraft && draft.manualPositions && typeof draft.manualPositions === 'object' && !Array.isArray(draft.manualPositions)) ? draft.manualPositions : {};
-  const draftGates = (usingDraft && Array.isArray(draft.draftGates)) ? draft.draftGates : [];
-  const draftConds = (usingDraft && Array.isArray(draft.draftConds)) ? draft.draftConds.filter((dc) => dc && dc.uid && dc.cond && typeof dc.cond === 'object') : [];
-  function saveDraft() {
-    try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ content: seed, manualPositions, draftGates, draftConds, updatedAt: Date.now() }));
-    } catch { /* localStorage 不可用时忽略 */ }
+  function ensureInlineEffectCodes(out) {
+    const used = new Set();
+    arr(out.effects).forEach((eff, idx) => {
+      if (isPlainObject(eff) && eff.code !== undefined && eff.code !== null && String(eff.code) !== '') used.add(String(eff.code));
+      used.add(`EFF-${String(idx + 1).padStart(3, '0')}`);
+    });
+    const reserveExplicit = (list) => arr(list).forEach((item) => {
+      if (isPlainObject(item) && item.code !== undefined && item.code !== null && String(item.code) !== '') used.add(String(item.code));
+    });
+    arr(out.events).forEach((ev) => {
+      if (!isPlainObject(ev)) return;
+      arr(ev.options).forEach((opt) => { if (isPlainObject(opt)) reserveExplicit(opt.effects); });
+    });
+    arr(out.motions).forEach((m) => {
+      if (!isPlainObject(m)) return;
+      arr(m.options).forEach((opt) => { if (isPlainObject(opt)) reserveExplicit(opt.effects); });
+      reserveExplicit(m.expiryEffects);
+    });
+    const assignCode = (eff, candidate) => {
+      if (!isPlainObject(eff)) return;
+      if (eff.code !== undefined && eff.code !== null && String(eff.code) !== '') return;
+      let code = candidate;
+      let n = 1;
+      while (used.has(code)) { code = `${candidate}~${n}`; n += 1; }
+      eff.code = code;
+      used.add(code);
+    };
+    arr(out.events).forEach((ev) => {
+      if (!isPlainObject(ev)) return;
+      let seq = 0;
+      arr(ev.options).forEach((opt) => {
+        if (!isPlainObject(opt)) return;
+        arr(opt.effects).forEach((eff) => { seq += 1; assignCode(eff, `${ev.code || 'EVENT'}#${seq}`); });
+      });
+    });
+    arr(out.motions).forEach((m) => {
+      if (!isPlainObject(m)) return;
+      let seq = 0;
+      arr(m.options).forEach((opt) => {
+        if (!isPlainObject(opt)) return;
+        arr(opt.effects).forEach((eff) => { seq += 1; assignCode(eff, `${m.code || 'MOTION'}#${seq}`); });
+      });
+      arr(m.expiryEffects).forEach((eff, i) => { assignCode(eff, `${m.code || 'MOTION'}#exp${i + 1}`); });
+    });
   }
+  function setHidden(el, hidden) {
+    if (!el) return;
+    el.toggleAttribute('hidden', Boolean(hidden));
+  }
+
+  function safeGetItem(storage, key) {
+    try { return { ok: true, value: storage.getItem(key) }; }
+    catch (error) { return { ok: false, value: null, error }; }
+  }
+  function safeSetItem(storage, key, value) {
+    try { storage.setItem(key, value); return { ok: true }; }
+    catch (error) { return { ok: false, error }; }
+  }
+  function safeRemoveItem(storage, key) {
+    try { storage.removeItem(key); return { ok: true }; }
+    catch (error) { return { ok: false, error }; }
+  }
+
+  function canonicalJson(value) {
+    if (value === null || typeof value !== 'object') return JSON.stringify(value === undefined ? null : value);
+    if (Array.isArray(value)) return '[' + value.map((item) => canonicalJson(item)).join(',') + ']';
+    const keys = Object.keys(value).filter((k) => value[k] !== undefined).sort();
+    return '{' + keys.map((k) => JSON.stringify(k) + ':' + canonicalJson(value[k])).join(',') + '}';
+  }
+  function fnv1aHash(text) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i += 1) {
+      h ^= text.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(16).padStart(8, '0');
+  }
+  function computeSeedHash(source) {
+    const normalized = normalizeSeed(cloneData(isPlainObject(source) ? source : {}));
+    delete normalized.exportedAt;
+    const text = canonicalJson(normalized);
+    return `${fnv1aHash(text)}-${text.length.toString(36)}`;
+  }
+  const currentSeedHash = computeSeedHash(RAW_SEED);
+  const WRITER_ID = `writer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+  function makeUid(prefix) {
+    return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  const CODE_POOL_SPECS = [
+    { key: 'events', kind: 'event', label: '事件' },
+    { key: 'motions', kind: 'motion', label: '动议' },
+    { key: 'edicts', kind: 'edict', label: '诏令' },
+    { key: 'diplomacy', kind: 'diplomacy', label: '外交' },
+    { key: 'actions', kind: 'action', label: '皇室行动' },
+  ];
+  function collectEffectEntries(content) {
+    const list = [];
+    arr(content && content.effects).forEach((eff) => { if (isPlainObject(eff)) list.push({ eff, origin: '独立效果' }); });
+    arr(content && content.events).forEach((ev) => {
+      if (!isPlainObject(ev)) return;
+      arr(ev.options).forEach((opt) => {
+        if (!isPlainObject(opt)) return;
+        arr(opt.effects).forEach((eff) => { if (isPlainObject(eff)) list.push({ eff, origin: '事件内嵌效果' }); });
+      });
+    });
+    arr(content && content.motions).forEach((m) => {
+      if (!isPlainObject(m)) return;
+      arr(m.options).forEach((opt) => {
+        if (!isPlainObject(opt)) return;
+        arr(opt.effects).forEach((eff) => { if (isPlainObject(eff)) list.push({ eff, origin: '动议内嵌效果' }); });
+      });
+      arr(m.expiryEffects).forEach((eff) => { if (isPlainObject(eff)) list.push({ eff, origin: '动议过期效果' }); });
+    });
+    return list;
+  }
+  function effectCodeConflictIn(content, code, exceptEff) {
+    if (!code) return null;
+    const hit = collectEffectEntries(content).find((entry) => entry.eff !== exceptEff && entry.eff.code === code);
+    return hit ? hit.origin : null;
+  }
+  function auditSeedCodes(content) {
+    const errors = [];
+    CODE_POOL_SPECS.forEach((spec) => {
+      const seen = new Map();
+      arr(content[spec.key]).forEach((item, idx) => {
+        if (!isPlainObject(item)) return;
+        const code = item.code;
+        if (code === undefined || code === null || String(code) === '') return;
+        const key = String(code);
+        if (seen.has(key)) errors.push(`${spec.label}代号重复「${key}」（第 ${seen.get(key) + 1} 项与第 ${idx + 1} 项）`);
+        else seen.set(key, idx);
+      });
+    });
+    const effSeen = new Map();
+    collectEffectEntries(content).forEach(({ eff, origin }) => {
+      const code = eff.code;
+      if (code === undefined || code === null || String(code) === '') return;
+      const key = String(code);
+      if (effSeen.has(key)) {
+        const prevOrigin = effSeen.get(key);
+        errors.push(`效果代号重复「${key}」（${prevOrigin} 与 ${origin} 冲突，全局效果代号命名空间不允许重复）`);
+      } else effSeen.set(key, origin);
+    });
+    return errors;
+  }
+
+  function validateConditionArray(raw, label, errors, allowGroups) {
+    if (raw === undefined) return;
+    if (!Array.isArray(raw)) { errors.push(`${label} 必须是数组`); return; }
+    raw.forEach((item, i) => {
+      if (allowGroups && Array.isArray(item)) {
+        item.forEach((cond, j) => { if (!isPlainObject(cond)) errors.push(`${label}[${i}][${j}] 不是有效条件对象`); });
+      } else if (!isPlainObject(item)) {
+        errors.push(`${label}[${i}] 不是有效条件对象`);
+      }
+    });
+  }
+  function validateEffectShape(eff, label, errors) {
+    if (!isPlainObject(eff)) { errors.push(`${label} 不是普通对象`); return; }
+    if (eff.mods !== undefined) {
+      if (!Array.isArray(eff.mods)) errors.push(`${label}.mods 必须是数组`);
+      else eff.mods.forEach((m, i) => { if (!isPlainObject(m)) errors.push(`${label}.mods[${i}] 不是普通对象`); });
+    }
+    ['triggerGroups', 'vetoGroups', 'endGroups'].forEach((key) => validateConditionArray(eff[key], `${label}.${key}`, errors, true));
+    if (eff.end !== undefined && eff.end !== null && !isPlainObject(eff.end)) errors.push(`${label}.end 必须是条件对象`);
+    if (eff.trigger !== undefined && eff.trigger !== null && !isPlainObject(eff.trigger)) errors.push(`${label}.trigger 必须是条件对象`);
+  }
+  function validateDraftEnvelope(parsed) {
+    const errors = [];
+    if (!isPlainObject(parsed)) return { ok: false, errors: ['草稿顶层不是普通对象'], incompatible: true };
+    if (parsed.schemaVersion !== undefined) {
+      const sv = Number(parsed.schemaVersion);
+      if (!Number.isInteger(sv) || sv < 1 || sv > DRAFT_SCHEMA_VERSION) {
+        return { ok: false, errors: [`不支持的草稿 schemaVersion：${parsed.schemaVersion}`], incompatible: true };
+      }
+    }
+    if (parsed.cleared === true) {
+      return { ok: true, tombstone: true, revision: Number(parsed.revision) > 0 ? Number(parsed.revision) : 0, errors: [] };
+    }
+    if (!isPlainObject(parsed.content)) return { ok: false, errors: ['草稿缺少有效的 content 对象'], incompatible: false };
+    const content = parsed.content;
+    if (content.format !== undefined && content.format !== 'ekf-content') {
+      errors.push(`不支持的内容 format：${content.format}`);
+    }
+    if (content.version !== undefined) {
+      const ver = Number(content.version);
+      if (!Number.isFinite(ver) || ver < 1 || ver > 1) errors.push(`不支持的内容 version：${content.version}`);
+    }
+    SEED_ARRAY_KEYS.forEach((key) => {
+      if (content[key] === undefined) return;
+      if (!Array.isArray(content[key])) { errors.push(`content.${key} 必须是数组`); return; }
+      content[key].forEach((entry, i) => { if (!isPlainObject(entry)) errors.push(`content.${key}[${i}] 不是普通对象`); });
+    });
+    arr(content.events).forEach((ev, ei) => {
+      if (!isPlainObject(ev)) return;
+      const label = `events[${ei}]`;
+      validateConditionArray(ev.conditions, `${label}.conditions`, errors, false);
+      validateConditionArray(ev.conditionGroups, `${label}.conditionGroups`, errors, true);
+      validateConditionArray(ev.vetoGroups, `${label}.vetoGroups`, errors, true);
+      if (ev.options !== undefined) {
+        if (!Array.isArray(ev.options)) errors.push(`${label}.options 必须是数组`);
+        else ev.options.forEach((opt, oi) => {
+          if (!isPlainObject(opt)) { errors.push(`${label}.options[${oi}] 不是普通对象`); return; }
+          validateConditionArray(opt.conditions, `${label}.options[${oi}].conditions`, errors, false);
+          if (opt.effects !== undefined) {
+            if (!Array.isArray(opt.effects)) errors.push(`${label}.options[${oi}].effects 必须是数组`);
+            else opt.effects.forEach((eff, fi) => validateEffectShape(eff, `${label}.options[${oi}].effects[${fi}]`, errors));
+          }
+        });
+      }
+    });
+    arr(content.effects).forEach((eff, i) => validateEffectShape(eff, `effects[${i}]`, errors));
+    arr(content.motions).forEach((m, mi) => {
+      if (!isPlainObject(m)) return;
+      const label = `motions[${mi}]`;
+      validateConditionArray(m.conditions, `${label}.conditions`, errors, false);
+      validateConditionArray(m.conditionGroups, `${label}.conditionGroups`, errors, true);
+      if (m.options !== undefined) {
+        if (!Array.isArray(m.options)) errors.push(`${label}.options 必须是数组`);
+        else m.options.forEach((opt, oi) => {
+          if (!isPlainObject(opt)) { errors.push(`${label}.options[${oi}] 不是普通对象`); return; }
+          validateConditionArray(opt.conditions, `${label}.options[${oi}].conditions`, errors, false);
+          if (opt.effects !== undefined) {
+            if (!Array.isArray(opt.effects)) errors.push(`${label}.options[${oi}].effects 必须是数组`);
+            else opt.effects.forEach((eff, fi) => validateEffectShape(eff, `${label}.options[${oi}].effects[${fi}]`, errors));
+          }
+        });
+      }
+      if (m.expiryEffects !== undefined) {
+        if (!Array.isArray(m.expiryEffects)) errors.push(`${label}.expiryEffects 必须是数组`);
+        else m.expiryEffects.forEach((eff, fi) => validateEffectShape(eff, `${label}.expiryEffects[${fi}]`, errors));
+      }
+    });
+    ['edicts', 'diplomacy', 'actions'].forEach((key) => {
+      arr(content[key]).forEach((def, i) => {
+        if (!isPlainObject(def)) return;
+        validateConditionArray(def.visible, `${key}[${i}].visible`, errors, false);
+        validateConditionArray(def.exec, `${key}[${i}].exec`, errors, false);
+      });
+    });
+    if (parsed.manualPositions !== undefined && !isPlainObject(parsed.manualPositions)) errors.push('manualPositions 必须是普通对象');
+    if (parsed.draftGates !== undefined) {
+      if (!Array.isArray(parsed.draftGates)) errors.push('draftGates 必须是数组');
+      else parsed.draftGates.forEach((dg, i) => {
+        if (!isPlainObject(dg)) { errors.push(`draftGates[${i}] 不是普通对象`); return; }
+        validateConditionArray(dg.inputs, `draftGates[${i}].inputs`, errors, false);
+      });
+    }
+    if (parsed.draftConds !== undefined) {
+      if (!Array.isArray(parsed.draftConds)) errors.push('draftConds 必须是数组');
+      else parsed.draftConds.forEach((dc, i) => {
+        if (!isPlainObject(dc)) { errors.push(`draftConds[${i}] 不是普通对象`); return; }
+        if (dc.cond !== undefined && !isPlainObject(dc.cond)) errors.push(`draftConds[${i}].cond 不是条件对象`);
+      });
+    }
+    const incompatible = (content.format !== undefined && content.format !== 'ekf-content')
+      || (content.version !== undefined && (Number(content.version) < 1 || Number(content.version) > 1));
+    return { ok: errors.length === 0, errors, incompatible, legacy: parsed.schemaVersion === undefined || parsed.revision === undefined };
+  }
+
+  // 启动时只读一次草稿；损坏/冲突草稿隔离备份，绝不静默覆盖原 DRAFT_KEY
+  const bootDraftRead = safeGetItem(localStorage, DRAFT_KEY);
+  let lastSeenRawFromStorage = bootDraftRead.ok ? bootDraftRead.value : null;
+  let quarantineState = null;
+  let loadedEnvelope = null;
+  let baseSeedHash = currentSeedHash;
+  let lastKnownRevision = 0;
+  let legacyDraftNotice = false;
+  let seedMismatchActive = false;
+  let hasDraftInMemory = false;
+  let dirty = false;
+  let saveTimer = null;
+  let lastSaveError = null;
+  let lastSavedAt = null;
+  let multiTabConflict = null;
+  let lastStatusOverride = '';
+
+  if (typeof lastSeenRawFromStorage === 'string' && lastSeenRawFromStorage) {
+    const rawAtBoot = lastSeenRawFromStorage;
+    let parsed = null;
+    let parseFailed = false;
+    try { parsed = JSON.parse(rawAtBoot); } catch { parseFailed = true; }
+    if (parseFailed) {
+      quarantineState = { reason: 'JSON 损坏，无法解析', raw: rawAtBoot, backupKey: null, backupSaved: false };
+    } else {
+      const check = validateDraftEnvelope(parsed);
+      if (!check.ok) {
+        quarantineState = { reason: `${check.incompatible ? '草稿版本/格式不兼容' : '草稿结构损坏'}：${check.errors.slice(0, 3).join('；')}`, raw: rawAtBoot, backupKey: null, backupSaved: false };
+      } else if (check.tombstone) {
+        lastKnownRevision = check.revision || 0;
+      } else {
+        const codeErrors = auditSeedCodes(parsed.content);
+        if (codeErrors.length) {
+          quarantineState = { reason: `代号冲突：${codeErrors.slice(0, 3).join('；')}`, raw: rawAtBoot, backupKey: null, backupSaved: false };
+        } else {
+          loadedEnvelope = parsed;
+          hasDraftInMemory = true;
+          lastKnownRevision = Number(parsed.revision) > 0 ? Number(parsed.revision) : 0;
+          legacyDraftNotice = Boolean(check.legacy || !parsed.baseSeedHash);
+          baseSeedHash = typeof parsed.baseSeedHash === 'string' && parsed.baseSeedHash ? parsed.baseSeedHash : currentSeedHash;
+          seedMismatchActive = Boolean(!legacyDraftNotice && baseSeedHash !== currentSeedHash);
+          lastSavedAt = Number(parsed.updatedAt) > 0 ? Number(parsed.updatedAt) : null;
+        }
+      }
+    }
+  }
+  if (quarantineState) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backupKey = `ekf.tree.draft.backup.${stamp}`;
+    const wr = safeSetItem(localStorage, backupKey, quarantineState.raw);
+    quarantineState.backupKey = backupKey;
+    quarantineState.backupSaved = wr.ok;
+  }
+
+  const seed = normalizeSeed(cloneData(loadedEnvelope ? loadedEnvelope.content : RAW_SEED));
+  const manualPositions = (loadedEnvelope && isPlainObject(loadedEnvelope.manualPositions)) ? cloneData(loadedEnvelope.manualPositions) : {};
+  const draftGates = (loadedEnvelope && Array.isArray(loadedEnvelope.draftGates)) ? cloneData(loadedEnvelope.draftGates).filter(isPlainObject) : [];
+  draftGates.forEach((dg) => { if (!dg.uid) dg.uid = makeUid('gate'); if (!Array.isArray(dg.inputs)) dg.inputs = []; });
+  const draftConds = (loadedEnvelope && Array.isArray(loadedEnvelope.draftConds))
+    ? cloneData(loadedEnvelope.draftConds).filter((dc) => isPlainObject(dc) && isPlainObject(dc.cond)) : [];
+  draftConds.forEach((dc) => { if (!dc.uid) dc.uid = makeUid('c'); });
+
+  const emptyEl = document.getElementById('empty');
+  const svg = document.getElementById('graph');
+  const draftStatusEl = document.getElementById('draft-status');
+  const topBarEl = document.querySelector('.top');
+  const noticesEl = document.createElement('div');
+  noticesEl.id = 'draft-notices';
+  noticesEl.className = 'draft-notices';
+  if (topBarEl) topBarEl.appendChild(noticesEl);
+  noticesEl.addEventListener('click', (event) => {
+    const btn = event.target.closest?.('[data-draft-action]');
+    if (!btn) return;
+    handleDraftAction(btn.getAttribute('data-draft-action'));
+  });
 
   // 完整图例：默认收起，并记住上次展开 / 收起状态（独立于草稿）
   const LEGEND_KEY = 'ekf.tree.legendOpen';
   (function initLegend() {
     const legend = document.querySelector('.legend-full');
     if (!legend) return;
-    try { legend.open = localStorage.getItem(LEGEND_KEY) === '1'; } catch { legend.open = false; }
+    const rd = safeGetItem(localStorage, LEGEND_KEY);
+    legend.open = rd.ok && rd.value === '1';
     legend.addEventListener('toggle', () => {
-      try { localStorage.setItem(LEGEND_KEY, legend.open ? '1' : '0'); } catch { /* ignore */ }
+      safeSetItem(localStorage, LEGEND_KEY, legend.open ? '1' : '0');
     });
   })();
-  const arr = (value) => (Array.isArray(value) ? value : []);
-  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-
-  const events = arr(seed.events);
-  const effectDefs = arr(seed.effects);
-  const motions = arr(seed.motions);
-  const edicts = arr(seed.edicts);
-  const diplomacy = arr(seed.diplomacy);
-  const actions = arr(seed.actions);
-
-  const emptyEl = document.getElementById('empty');
-  const svg = document.getElementById('graph');
-  if (!events.length && !effectDefs.length && !motions.length && !edicts.length && !diplomacy.length && !actions.length && !draftGates.length && !draftConds.length) {
-    emptyEl.hidden = false;
-    emptyEl.innerHTML = '<b>画布是空的</b>从左侧拖入事件 / 效果 / 动议等元素开始编辑，或先在 <code>dev.html</code> 工作台编辑并发布种子。<br>所有修改会自动保存为本地草稿，点顶部「导出 JS」下载种子并覆盖 <code>content/ekf-content.js</code>。';
-  }
 
   const START_YEAR = 2502;
   const START_MONTH = 1;
@@ -201,6 +515,52 @@
     return node;
   }
 
+  const edges = [];
+  const details = new Map();
+  const detailTargets = new Map();
+  const edgeByDetailId = new Map();
+  const svgNodeSigs = new WeakMap();
+  const nodeItemCache = new Map();
+  const svgParser = document.createElementNS(SVG_NS, 'svg');
+  let axisY = 76;
+  let laneStartY = 102;
+  let baseW = 6000;
+  let baseH = 1000;
+  let endMonth = 250;
+  const tickX = (mi) => LEFT + mi * MONTH_W;
+
+  const REF_KIND = {
+    eventDone: 'event', eventFired: 'event', eventOption: 'event',
+    effectActive: 'effect', effectCancelled: 'effect',
+    motionActive: 'motion', motionResolved: 'motion', motionExpired: 'motion',
+    edictIssued: 'edict',
+    actionLaunched: 'action', actionActive: 'action', actionDone: 'action',
+  };
+  function wrapText(text, maxChars, maxLines = 2) {
+    const chars = Array.from(String(text ?? ''));
+    if (chars.length <= maxChars) return [chars.join('')];
+    const lines = [];
+    for (let i = 0; i < chars.length && lines.length < maxLines; i += maxChars) lines.push(chars.slice(i, i + maxChars).join(''));
+    return lines;
+  }
+  function tspanLines(lines, x, y, lineHeight) {
+    return lines.map((line, i) => `<tspan x="${x}" dy="${i === 0 ? 0 : lineHeight}">${esc(line)}</tspan>`).join('');
+  }
+
+  function buildGraphModel() {
+    nodes.clear();
+    nodeList.length = 0;
+    edges.length = 0;
+    details.clear();
+    detailTargets.clear();
+    edgeByDetailId.clear();
+    const events = arr(seed.events);
+    const effectDefs = arr(seed.effects);
+    const motions = arr(seed.motions);
+    const edicts = arr(seed.edicts);
+    const diplomacy = arr(seed.diplomacy);
+    const actions = arr(seed.actions);
+
   for (const ev of events) {
     if (!ev || !ev.code) continue;
     const evNode = addNode({
@@ -301,13 +661,6 @@
 
   /* ───────────── 条件解析 ───────────── */
 
-  const REF_KIND = {
-    eventDone: 'event', eventFired: 'event', eventOption: 'event',
-    effectActive: 'effect', effectCancelled: 'effect',
-    motionActive: 'motion', motionResolved: 'motion', motionExpired: 'motion',
-    edictIssued: 'edict',
-    actionLaunched: 'action', actionActive: 'action', actionDone: 'action',
-  };
 
   function resolveAtom(cond) {
     if (!cond || !cond.type) return null;
@@ -330,7 +683,6 @@
 
   /* ───────────── 目标节点的条件 / 否决 / 取消 ───────────── */
 
-  const edges = [];
   const gateNodes = [];
   const condNodes = [];
   let gateSeq = 0;
@@ -628,8 +980,7 @@
   })(seed);
   // 时间轴固定覆盖 2502 年 1 月 ~ 2522 年 12 月（内容日期更晚时继续向后延伸）
   const TIMELINE_END_MONTH = monthIndex(2522, 12);
-  const endMonth = Math.max(2, TIMELINE_END_MONTH, maxMonth + 1);
-  const tickX = (mi) => LEFT + mi * MONTH_W;
+  endMonth = Math.max(2, TIMELINE_END_MONTH, maxMonth + 1);
 
   const dated = mainNodes.filter((n) => n.dateMonth !== null && n.dateMonth !== undefined);
   const nonTimed = mainNodes.filter((n) => n.dateMonth === null || n.dateMonth === undefined);
@@ -659,8 +1010,8 @@
     });
   }
 
-  const axisY = (nonTimed.length ? nonTimeBottom + 104 : 76);
-  const laneStartY = axisY + 26;
+  axisY = (nonTimed.length ? nonTimeBottom + 104 : 76);
+  laneStartY = axisY + 26;
   const DATED_LANE_GAP = 26;
   const isTimelineManualY = (node) => {
     const pos = manualPositions[node.id];
@@ -815,13 +1166,10 @@
     maxRight = Math.max(maxRight, b.x + b.w + 36);
     maxBottom = Math.max(maxBottom, b.y + b.h + 46);
   });
-  const baseW = Math.ceil(maxRight);
-  const baseH = Math.ceil(maxBottom);
+  baseW = Math.ceil(maxRight);
+  baseH = Math.ceil(maxBottom);
 
   /* ───────────── 详情数据 ───────────── */
-
-  const details = new Map();
-  const detailTargets = new Map();
   function addDetail(id, badge, title, sections) {
     details.set(id, { badge, title, sections: sections.filter(Boolean) });
   }
@@ -1059,16 +1407,6 @@
     return { d: roundedPolyline(points, CORNER_R), mid: polylineMidpoint(points), points };
   }
 
-  function wrapText(text, maxChars, maxLines = 2) {
-    const chars = Array.from(String(text ?? ''));
-    if (chars.length <= maxChars) return [chars.join('')];
-    const lines = [];
-    for (let i = 0; i < chars.length && lines.length < maxLines; i += maxChars) lines.push(chars.slice(i, i + maxChars).join(''));
-    return lines;
-  }
-  function tspanLines(lines, x, y, lineHeight) {
-    return lines.map((line, i) => `<tspan x="${x}" dy="${i === 0 ? 0 : lineHeight}">${esc(line)}</tspan>`).join('');
-  }
 
   function diamondMarkup(cx, cy, detailId, theme = '', nodeId = '', extraAttrs = '') {
     const pts = `${cx},${cy - DIA_RY} ${cx + DIA_RX},${cy} ${cx},${cy + DIA_RY} ${cx - DIA_RX},${cy}`;
@@ -1240,15 +1578,15 @@
     bg += `<line class="tl-grid" x1="${x}" y1="${axisY + 8}" x2="${x}" y2="${gridBottom}"/>`;
   }
 
-  let edgeHtml = '';
-  edges.forEach((edge, edgeIndex) => {
+  const edgeMarkupList = [];
+  const edgeKeyCounts = new Map();
+  edges.forEach((edge) => {
     if (!edge.from?.box || !edge.to?.box) return;
     const { d, mid } = edgeGeometry(edge);
     const kindKey = edge.kind === 'veto' ? 'veto' : edge.kind === 'cancel' ? 'cancel' : 'normal';
     const markerDefault = `url(#arrow-${kindKey})`;
     const markerActive = `url(#arrow-${kindKey}-on)`;
     const tip = edge.kind === 'veto' ? '否决' : edge.kind === 'cancel' ? '取消' : (edge.label || '');
-    const detailId = `edge:${edgeIndex}`;
     const fromName = edge.from.name || edge.from.code || edge.from.id;
     const toName = edge.to.name || edge.to.code || edge.to.id;
     const kindDesc = kindKey === 'veto'
@@ -1261,30 +1599,126 @@
       : kindKey === 'cancel'
         ? '前者取消后者：目标效果已生效后，满足该条件会将其撤下并回退修正。'
         : '普通箭头直接指向目标时为充分条件之一（OR）；多箭头汇入「与」门时为必要条件（AND）。';
+    const baseKey = `${edge.from.id}->${edge.to.id}:${kindKey}`;
+    const occ = edgeKeyCounts.get(baseKey) || 0;
+    edgeKeyCounts.set(baseKey, occ + 1);
+    const edgeKey = `${baseKey}:${occ}`;
+    const detailId = `edge:${edgeKey}`;
+    edge.detailId = detailId;
+    edgeByDetailId.set(detailId, edge);
     addDetail(detailId, '连线', `${fromName} → ${toName}`, [
       section('方向', [`${fromName}  →  ${toName}`]),
       section('类型', [kindDesc]),
       section('条件 / 说明', edge.detail ? [edge.detail] : [edge.label || '（无附加说明）']),
       section('读法', [readDesc]),
     ]);
-    // 透明加宽命中路径：细线也容易点选
     let inner = `<title>${esc(tip || '连线')}</title><path class="edge-hit" d="${d}"/><path class="edge-path" d="${d}" data-default-marker="${markerDefault}" data-active-marker="${markerActive}" marker-end="${markerDefault}"/>`;
     if (edge.kind !== 'normal') {
       inner += `<g class="x-mark"><circle cx="${mid.x}" cy="${mid.y}" r="8"/><text x="${mid.x}" y="${mid.y + 1}">×</text></g>`;
     }
-    edgeHtml += `<g class="edge-group path-${kindKey}" data-detail="${detailId}" data-from="${esc(edge.from.id)}" data-to="${esc(edge.to.id)}" data-kind="${kindKey}">${inner}</g>`;
+    const markup = `<g class="edge-group path-${kindKey}" data-key="${esc(detailId)}" data-edge-key="${esc(edgeKey)}" data-detail="${esc(detailId)}" data-from="${esc(edge.from.id)}" data-to="${esc(edge.to.id)}" data-kind="${kindKey}">${inner}</g>`;
+    edgeMarkupList.push({ key: detailId, html: markup, sig: markup });
   });
 
-  let nodeHtml = '';
+  const defsMarkup = defs.replace('<defs>', '<defs data-key="__defs">');
+  const bgMarkup = `<g data-key="__bg__">${bg}</g>`;
+  const items = [
+    { key: '__defs', html: defsMarkup, sig: defsMarkup },
+    { key: '__bg__', html: bgMarkup, sig: bgMarkup },
+    ...edgeMarkupList,
+  ];
+  const liveCacheKeys = new Set();
   nodeList.forEach((node) => {
     if (node.kind === 'effect' && node.inline) return;
     if (!node.box) return;
-    nodeHtml += renderNode(node);
+    const html = renderNode(node);
+    if (!html) return;
+    liveCacheKeys.add(node.id);
+    const cached = nodeItemCache.get(node.id);
+    if (cached && cached.source === html) {
+      items.push(...cached.items);
+      return;
+    }
+    svgParser.innerHTML = html;
+    let attachIdx = 0;
+    let diaLinkIdx = 0;
+    let miscIdx = 0;
+    const parsedItems = Array.from(svgParser.children).map((el) => {
+      let key;
+      if (el.tagName.toLowerCase() === 'g' && el.getAttribute('data-node')) key = `node:${el.getAttribute('data-node')}`;
+      else if (el.getAttribute('data-detail')) key = `detail:${el.getAttribute('data-detail')}`;
+      else if (el.classList.contains('attach-line')) key = `attach:${node.id}:${attachIdx++}`;
+      else if (el.classList.contains('dia-link')) key = `dialink:${node.id}:${diaLinkIdx++}`;
+      else key = `part:${node.id}:${miscIdx++}`;
+      el.setAttribute('data-key', key);
+      const markup = el.outerHTML;
+      return { key, html: markup, sig: markup };
+    });
+    nodeItemCache.set(node.id, { source: html, items: parsedItems });
+    items.push(...parsedItems);
   });
+  Array.from(nodeItemCache.keys()).forEach((key) => {
+    if (!liveCacheKeys.has(key)) nodeItemCache.delete(key);
+  });
+  return items;
+  }
 
-  svg.innerHTML = defs + bg + edgeHtml + nodeHtml;
-  svg.setAttribute('viewBox', `0 0 ${baseW} ${baseH}`);
-  svg.hidden = false;
+  const EMPTY_STATE_HTML = '<b>画布是空的</b>从左侧拖入事件 / 效果 / 动议等元素开始编辑，或先在 <code>dev.html</code> 工作台编辑并发布种子。<br>所有修改会自动保存为本地草稿，点顶部「导出 JS」下载种子并覆盖 <code>content/ekf-content.js</code>。';
+  function computeGraphEmpty() {
+    return !seed.events.length && !seed.effects.length && !seed.motions.length && !seed.edicts.length
+      && !seed.diplomacy.length && !seed.actions.length && !draftGates.length && !draftConds.length;
+  }
+  function updateEmptyState(isEmpty) {
+    setHidden(emptyEl, !isEmpty);
+    setHidden(svg, isEmpty);
+    if (isEmpty) {
+      if (emptyEl.getAttribute('data-mode') !== 'empty') {
+        emptyEl.innerHTML = EMPTY_STATE_HTML;
+        emptyEl.setAttribute('data-mode', 'empty');
+      }
+    } else {
+      emptyEl.setAttribute('data-mode', 'full');
+    }
+  }
+  function reconcileSvgItems(items) {
+    const oldManaged = new Map();
+    Array.from(svg.children).forEach((ch) => {
+      const key = ch.getAttribute('data-key');
+      if (key) oldManaged.set(key, ch);
+    });
+    const freshEls = new Map();
+    const toCreate = items.filter((item) => {
+      const old = oldManaged.get(item.key);
+      return !old || svgNodeSigs.get(old) !== item.sig;
+    });
+    if (toCreate.length) {
+      svgParser.innerHTML = toCreate.map((item) => item.html).join('');
+      const created = Array.from(svgParser.children);
+      if (created.length === toCreate.length) {
+        toCreate.forEach((item, index) => freshEls.set(item, created[index]));
+      } else {
+        toCreate.forEach((item) => {
+          svgParser.innerHTML = item.html;
+          const el = svgParser.firstElementChild || svgParser;
+          freshEls.set(item, el === svgParser ? document.createElementNS(SVG_NS, 'g') : el);
+        });
+      }
+    }
+    const used = new Set();
+    let cursor = svg.firstChild;
+    items.forEach((item) => {
+      const isFresh = freshEls.has(item);
+      const el = isFresh ? freshEls.get(item) : oldManaged.get(item.key);
+      if (!el) return;
+      if (isFresh) svgNodeSigs.set(el, item.sig);
+      used.add(el);
+      if (el === cursor) cursor = cursor.nextSibling;
+      else svg.insertBefore(el, cursor);
+    });
+    oldManaged.forEach((el) => {
+      if (!used.has(el) && el.parentNode === svg) svg.removeChild(el);
+    });
+  }
 
   /* ───────────── 详情面板交互 ───────────── */
 
@@ -1294,8 +1728,8 @@
   const detailBody = document.getElementById('detail-body');
   let selectedEls = [];
   let activeDetailId = null;
+  let selectionState = null;
   // 详情面板始终贴在顶栏（含展开的完整图例）下方，避免遮住导出 / 清除草稿 / 缩放按钮
-  const topBarEl = document.querySelector('.top');
   function syncDetailTop() {
     if (!topBarEl) return;
     const bottom = Math.round(topBarEl.getBoundingClientRect().bottom);
@@ -1317,25 +1751,19 @@
       return label + lines;
     }).join('');
   }
-  function openDetail(id) {
+  function openDetail(id, opts = {}) {
     const data = details.get(id);
     if (!data) return false;
     activeDetailId = id;
     detailBadge.textContent = data.badge || '';
     detailTitle.textContent = data.title || '';
-    detailBody.innerHTML = renderDetailBody(data.sections) + renderEditorForDetail(id);
-    detailEl.hidden = false;
-    detailBody.scrollTop = 0;
+    detailBody.innerHTML = `<div data-detail-sections="1">${renderDetailBody(data.sections)}</div><div data-detail-editor="1">${renderEditorForDetail(id)}</div>`;
+    setHidden(detailEl, false);
+    detailBody.scrollTop = opts.scrollTop !== undefined ? (Number(opts.scrollTop) || 0) : 0;
     return true;
   }
   function clearEdgeHighlight() {
-    svg.classList.remove('has-selection');
-    svg.querySelectorAll('.edge-group').forEach((group) => {
-      group.classList.remove('is-active');
-      const path = group.querySelector('path');
-      if (path && path.dataset.defaultMarker) path.setAttribute('marker-end', path.dataset.defaultMarker);
-    });
-    svg.querySelectorAll('.attach-line').forEach((line) => line.classList.remove('is-active'));
+    applyEdgeHighlightSet(null);
   }
   function relatedSetFor(nodeId) {
     const node = nodes.get(nodeId);
@@ -1360,17 +1788,19 @@
     return related;
   }
   function applyEdgeHighlightSet(related) {
-    clearEdgeHighlight();
-    if (!related || !related.size) return;
-    svg.classList.add('has-selection');
+    const hasAny = Boolean(related && related.size);
+    svg.classList.toggle('has-selection', hasAny);
     svg.querySelectorAll('.edge-group').forEach((group) => {
-      const active = related.has(group.dataset.from) || related.has(group.dataset.to);
+      const active = hasAny && (related.has(group.dataset.from) || related.has(group.dataset.to));
       group.classList.toggle('is-active', active);
-      const path = group.querySelector('path');
-      if (path) path.setAttribute('marker-end', active ? path.dataset.activeMarker : path.dataset.defaultMarker);
+      const path = group.querySelector('.edge-path');
+      if (path) {
+        const nextMarker = active ? path.dataset.activeMarker : path.dataset.defaultMarker;
+        if (nextMarker && path.getAttribute('marker-end') !== nextMarker) path.setAttribute('marker-end', nextMarker);
+      }
     });
     svg.querySelectorAll('.attach-line').forEach((line) => {
-      if (related.has(line.dataset.parent)) line.classList.add('is-active');
+      line.classList.toggle('is-active', hasAny && related.has(line.dataset.parent));
     });
   }
   function applyEdgeHighlight(nodeId) {
@@ -1384,8 +1814,9 @@
     return [...svg.querySelectorAll('[data-node]')].filter((el) => nodeIds.has(el.getAttribute('data-node')));
   }
   function closeDetail() {
-    detailEl.hidden = true;
+    setHidden(detailEl, true);
     activeDetailId = null;
+    selectionState = null;
     clearEdgeHighlight();
     clearSelectedEls();
   }
@@ -1404,25 +1835,13 @@
     clearSelectedEls();
 
     if (target.classList.contains('edge-group')) {
-      // 点线：连线本身被选中（可删除），同时高亮两端节点及相关连线 / 效果
-      const fromId = target.dataset.from;
-      const toId = target.dataset.to;
-      const related = new Set([...relatedSetFor(fromId), ...relatedSetFor(toId)]);
-      related.add(fromId);
-      related.add(toId);
-      applyEdgeHighlightSet(related);
-      // 端点若是内嵌效果，同时把其所属事件/动议也纳入高亮
-      const endpointIds = new Set([fromId, toId]);
-      [fromId, toId].forEach((nid) => {
-        const n = nodes.get(nid);
-        if (n && n.kind === 'effect' && n.inline && n.parent) endpointIds.add(n.parent.id);
-      });
-      selectedEls = [target, ...elementsForNodeIds(endpointIds)];
-      selectedEls.forEach((el) => el.classList.add('is-selected'));
+      selectionState = { type: 'edge', detailId: id, fromId: target.dataset.from, toId: target.dataset.to };
+      reapplySelectionState();
       return;
     }
 
     const nodeId = target.getAttribute('data-node');
+    selectionState = { type: 'node', detailId: id, nodeId: nodeId || null, targetDetail: id };
     selectedEls = [target];
     target.classList.add('is-selected');
     if (nodeId) applyEdgeHighlight(nodeId);
@@ -1469,14 +1888,222 @@
     if (!Array.isArray(obj[key])) obj[key] = [];
     return obj[key];
   }
-  function reloadKeepDetail(id) {
-    const sameTarget = !id || id === activeDetailId;
-    if (id) sessionStorage.setItem('ekf.tree.reopen', id);
-    try {
-      sessionStorage.setItem('ekf.tree.reopenScroll', String(sameTarget && detailBody ? detailBody.scrollTop : 0));
-      sessionStorage.setItem('ekf.tree.reopenViewport', JSON.stringify({ left: viewport.scrollLeft, top: viewport.scrollTop }));
-    } catch { /* ignore */ }
-    location.reload();
+  function cancelSaveTimer() {
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  }
+  function buildDraftEnvelope(nextRevision) {
+    return {
+      schemaVersion: DRAFT_SCHEMA_VERSION,
+      revision: nextRevision,
+      writerId: WRITER_ID,
+      updatedAt: Date.now(),
+      baseSeedHash: baseSeedHash || currentSeedHash,
+      content: seed,
+      manualPositions,
+      draftGates,
+      draftConds,
+    };
+  }
+  function saveDraft(opts = {}) {
+    if (quarantineState && !opts.allowDuringQuarantine) {
+      dirty = true;
+      updateDraftStatus();
+      renderNotices();
+      return { ok: false, quarantined: true, error: new Error('草稿处于隔离保护中，未自动覆盖原存储') };
+    }
+    cancelSaveTimer();
+    const rd = safeGetItem(localStorage, DRAFT_KEY);
+    if (!rd.ok) {
+      lastSaveError = rd.error;
+      dirty = true;
+      updateDraftStatus();
+      renderNotices();
+      return { ok: false, error: rd.error };
+    }
+    const existingRaw = rd.value;
+    let existingRev = 0;
+    if (typeof existingRaw === 'string' && existingRaw) {
+      try {
+        const parsedExisting = JSON.parse(existingRaw);
+        if (isPlainObject(parsedExisting)) {
+          existingRev = Number(parsedExisting.revision) > 0 ? Number(parsedExisting.revision) : 0;
+        }
+      } catch { /* 外部原始字符串无法解析时不阻断显式写入，但下方外部变更检查会保护本地未确认覆盖 */ }
+    }
+    if (!opts.force && existingRaw !== lastSeenRawFromStorage) {
+      let existingCleared = existingRaw === null;
+      if (typeof existingRaw === 'string' && existingRaw) {
+        try { const pe = JSON.parse(existingRaw); if (pe && pe.cleared === true) existingCleared = true; } catch { /* ignore */ }
+      }
+      dirty = true;
+      lastSaveError = null;
+      const conflictReason = existingCleared
+        ? '另一标签页已清除本地草稿，已中止自动覆盖（本地修改仍保留在当前页面内存中）'
+        : '存储中的草稿已被另一标签页写入或更新（含外部旧版无 revision 写入），已中止自动覆盖';
+      multiTabConflict = {
+        incomingRaw: existingRaw,
+        incomingRevision: existingRev,
+        isTombstone: existingCleared,
+        reason: conflictReason,
+      };
+      updateDraftStatus();
+      renderNotices();
+      return { ok: false, conflict: true, error: new Error(conflictReason) };
+    }
+    const nextRevision = Math.max(lastKnownRevision, existingRev) + 1;
+    const env = buildDraftEnvelope(nextRevision);
+    let raw;
+    try { raw = JSON.stringify(env); }
+    catch (error) {
+      lastSaveError = error;
+      dirty = true;
+      updateDraftStatus();
+      renderNotices();
+      return { ok: false, error };
+    }
+    const wr = safeSetItem(localStorage, DRAFT_KEY, raw);
+    if (!wr.ok) {
+      lastSaveError = wr.error;
+      dirty = true;
+      updateDraftStatus();
+      renderNotices();
+      return { ok: false, error: wr.error };
+    }
+    lastKnownRevision = nextRevision;
+    lastSeenRawFromStorage = raw;
+    lastSavedAt = env.updatedAt;
+    lastSaveError = null;
+    dirty = false;
+    hasDraftInMemory = true;
+    legacyDraftNotice = false;
+    lastStatusOverride = '';
+    if (multiTabConflict) multiTabConflict = null;
+    updateDraftStatus();
+    renderNotices();
+    return { ok: true, revision: nextRevision, envelope: env };
+  }
+  function scheduleDraftSave() {
+    dirty = true;
+    lastStatusOverride = '';
+    cancelSaveTimer();
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      if (dirty) saveDraft();
+    }, DRAFT_SAVE_DEBOUNCE);
+    updateDraftStatus();
+  }
+  function ensureDraftSaveScheduled() {
+    if (dirty && !saveTimer) {
+      saveTimer = setTimeout(() => {
+        saveTimer = null;
+        if (dirty) saveDraft();
+      }, DRAFT_SAVE_DEBOUNCE);
+    }
+    updateDraftStatus();
+  }
+  function flushDraft(opts = {}) {
+    cancelSaveTimer();
+    if (dirty || (opts.retryFailed !== false && lastSaveError)) return saveDraft(opts);
+    return { ok: true, skipped: true };
+  }
+  function commitStructure(id = activeDetailId) {
+    saveDraft();
+    refreshView({ detailId: id, rebuildDetail: true, preserveFocus: true });
+  }
+
+  function focusElementSignature(el) {
+    if (!el || !el.tagName) return '';
+    const attrs = ['data-prop', 'data-cond-field', 'data-eff-field', 'data-opt-field', 'data-mod-field', 'data-opt-mode', 'data-action', 'data-opt-idx', 'data-mod-i'];
+    return `${el.tagName}|${el.type || ''}|` + attrs.map((a) => `${a}=${el.getAttribute(a) || ''}`).join('|');
+  }
+  function captureEditorFocus() {
+    const active = document.activeElement;
+    if (!active || !detailBody.contains(active)) return null;
+    const all = [...detailBody.querySelectorAll('input, select, textarea, button')];
+    const sig = focusElementSignature(active);
+    const sameSig = all.filter((el) => focusElementSignature(el) === sig);
+    let start = null; let end = null;
+    try { if (typeof active.selectionStart === 'number') { start = active.selectionStart; end = active.selectionEnd; } } catch { /* number input */ }
+    return { sig, sigIndex: sameSig.indexOf(active), ordinal: all.indexOf(active), start, end };
+  }
+  function restoreEditorFocus(info) {
+    if (!info) return;
+    const all = [...detailBody.querySelectorAll('input, select, textarea, button')];
+    let target = all.filter((el) => focusElementSignature(el) === info.sig)[info.sigIndex] || null;
+    if (!target && info.ordinal >= 0 && info.ordinal < all.length) target = all[info.ordinal];
+    if (!target) return;
+    try { target.focus({ preventScroll: true }); } catch { try { target.focus(); } catch { return; } }
+    if (info.start !== null) {
+      try { target.setSelectionRange(Math.min(info.start, String(target.value).length), Math.min(info.end, String(target.value).length)); } catch { /* ignore */ }
+    }
+  }
+  function reapplySelectionState() {
+    if (!selectionState) { selectedEls = []; clearEdgeHighlight(); return; }
+    if (selectionState.type === 'edge') {
+      let group = [...svg.querySelectorAll('.edge-group')].find((g) => g.getAttribute('data-detail') === selectionState.detailId) || null;
+      if (!group) group = [...svg.querySelectorAll('.edge-group')].find((g) => g.dataset.from === selectionState.fromId && g.dataset.to === selectionState.toId) || null;
+      const fromId = selectionState.fromId;
+      const toId = selectionState.toId;
+      const related = new Set([...relatedSetFor(fromId), ...relatedSetFor(toId), fromId, toId]);
+      applyEdgeHighlightSet(related);
+      const endpointIds = new Set([fromId, toId]);
+      [fromId, toId].forEach((nid) => {
+        const n = nodes.get(nid);
+        if (n && n.kind === 'effect' && n.inline && n.parent) endpointIds.add(n.parent.id);
+      });
+      selectedEls = [...(group ? [group] : []), ...elementsForNodeIds(endpointIds)];
+      selectedEls.forEach((el) => el.classList.add('is-selected'));
+      return;
+    }
+    const el = [...svg.querySelectorAll('[data-detail]')].find((g) => g.getAttribute('data-detail') === selectionState.targetDetail) || null;
+    clearSelectedEls();
+    selectedEls = el ? [el] : [];
+    selectedEls.forEach((item) => item.classList.add('is-selected'));
+    if (selectionState.nodeId && nodes.has(selectionState.nodeId)) applyEdgeHighlight(selectionState.nodeId);
+    else clearEdgeHighlight();
+  }
+  function refreshView(target = activeDetailId, extra = {}) {
+    const opts = (target && typeof target === 'object') ? { ...target } : { ...extra, detailId: target };
+    const prevActiveId = activeDetailId;
+    const nextId = opts.detailId !== undefined ? opts.detailId : prevActiveId;
+    const vpLeft = viewport.scrollLeft;
+    const vpTop = viewport.scrollTop;
+    const detailScroll = detailBody ? detailBody.scrollTop : 0;
+    const focusInfo = opts.rebuildDetail !== false && opts.preserveFocus !== false ? captureEditorFocus() : null;
+
+    const items = buildGraphModel();
+    reconcileSvgItems(items);
+    svg.setAttribute('viewBox', `0 0 ${baseW} ${baseH}`);
+    applyScale();
+    updateEmptyState(computeGraphEmpty());
+
+    if (nextId === null || nextId === undefined) {
+      closeDetail();
+    } else if (details.has(nextId)) {
+      if (opts.rebuildDetail === false) {
+        activeDetailId = nextId;
+        const data = details.get(nextId);
+        detailBadge.textContent = data.badge || '';
+        detailTitle.textContent = data.title || '';
+        const secEl = detailBody.querySelector('[data-detail-sections]');
+        if (secEl) {
+          secEl.innerHTML = renderDetailBody(data.sections);
+          detailBody.scrollTop = detailScroll;
+        } else {
+          openDetail(nextId, { scrollTop: detailScroll });
+        }
+        setHidden(detailEl, false);
+      } else {
+        openDetail(nextId, { scrollTop: nextId === prevActiveId ? detailScroll : 0 });
+      }
+    } else {
+      closeDetail();
+    }
+
+    reapplySelectionState();
+    if (opts.rebuildDetail !== false && focusInfo) restoreEditorFocus(focusInfo);
+    viewport.scrollLeft = vpLeft;
+    viewport.scrollTop = vpTop;
   }
   function clientToSvg(clientX, clientY) {
     const ctm = svg.getScreenCTM();
@@ -1817,6 +2444,7 @@
     const vetoGroups = ensureGroupsOn(eff, 'vetoGroups');
     const endGroups = ensureGroupsOn(eff, 'endGroups', 'end');
     let html = `<div class="ce-eff"><div class="ce-eff__head"><b>${esc(eff.name || eff.code || '效果')}</b><span class="ce-eff__code">${esc(eff.code || '')}</span><span class="ce-eff__opt">${esc(optionLabel || '')}</span></div>`;
+    html += `<label class="ce-field"><span>代号（全局唯一）</span><input class="ce-input" type="text" data-effref="${ref}" data-eff-field="code" value="${esc(eff.code ?? '')}"></label>`;
     html += `<div class="ce-grid2"><label class="ce-field"><span>名称</span><input class="ce-input" type="text" data-effref="${ref}" data-eff-field="name" value="${esc(eff.name ?? '')}"></label>`;
     html += `<label class="ce-field"><span>期限（月，0=永久，负=持续）</span><input class="ce-input" type="number" step="1" data-effref="${ref}" data-eff-field="months" value="${esc(eff.months ?? 0)}"></label></div>`;
     html += `<label class="ce-field"><span>修正目标</span><select class="ce-input" data-effref="${ref}" data-eff-field="target">${targetOptionsHtml(eff.target ?? 'empire:treasury')}</select></label>`;
@@ -1933,6 +2561,7 @@
     let html = `<div class="editor" data-editor-node="${esc(node.id)}"><div class="editor__title">编辑内嵌效果</div>`;
     html += `<div class="editor__note">代号：${esc(def.code || node.code || '')} · 所属：${esc(node.parent?.name || '')} · ${esc(node.optionText || '')}</div>`;
     html += inputRow('名称', 'name', def.name);
+    html += inputRow('代号（全局唯一）', 'code', def.code);
     html += inputRow('期限（月，0=永久，负=持续）', 'months', def.months ?? 0, 'number', 'step="1"');
     html += `<div class="editor__row"><label>修正目标</label><select data-prop="target">${targetOptionsHtml(def.target ?? 'empire:treasury')}</select></div>`;
     html += inputRow('数值', 'value', def.value ?? 0, 'number', 'step="1"');
@@ -1964,19 +2593,36 @@
     return html;
   }
 
-  function renderEdgeEditor(edgeIndex) {
-    const edge = edges[edgeIndex];
+  function resolveEdgeRef(ref) {
+    if (ref && typeof ref === 'object' && ref.from) return ref;
+    if (typeof ref === 'string') {
+      const hit = edgeByDetailId.get(ref);
+      if (hit) return hit;
+      if (ref.startsWith('edge:')) {
+        const tail = ref.slice(5);
+        if (/^\d+$/.test(tail)) return edges[Number(tail)] || null;
+      }
+      const n = Number(ref);
+      if (Number.isInteger(n)) return edges[n] || null;
+      return null;
+    }
+    const n = Number(ref);
+    return Number.isInteger(n) ? edges[n] || null : null;
+  }
+  function renderEdgeEditor(ref) {
+    const edge = resolveEdgeRef(ref);
     if (!edge) return '';
-    return `<div class="editor" data-editor-edge="${edgeIndex}">
+    const refKey = edge.detailId || `edge:${edges.indexOf(edge)}`;
+    return `<div class="editor" data-editor-edge="${esc(refKey)}">
       <div class="editor__title">编辑连线</div>
       <div class="editor__note">点「删除此连线」或选中后按 Delete / Backspace 删除。只会移除这条关系 / 条件，两端节点会保留；与门到目标的连线会移除整组条件。</div>
-      <div class="editor__actions"><button type="button" class="danger" data-action="delete-edge" data-edge-index="${edgeIndex}">删除此连线</button></div>
+      <div class="editor__actions"><button type="button" class="danger" data-action="delete-edge" data-edge-ref="${esc(refKey)}">删除此连线</button></div>
     </div>`;
   }
 
   function renderEditorForDetail(id) {
     resetEditRefs();
-    if (String(id || '').startsWith('edge:')) return renderEdgeEditor(Number(String(id).slice(5)));
+    if (String(id || '').startsWith('edge:')) return renderEdgeEditor(id);
     const node = detailTargets.get(id);
     if (!node) return '';
     if (node.kind === 'cond') return renderCondEditor(node);
@@ -2010,60 +2656,96 @@
     }
     return input.value;
   }
-  function applyEditorInput(input, reload) {
+  function codeConflictForDef(kind, code, exceptDef) {
+    if (kind === 'effect') return effectCodeConflictIn(seed, code, exceptDef);
+    const spec = CODE_POOL_SPECS.find((item) => item.kind === kind);
+    if (!spec) return null;
+    return arr(seed[spec.key]).some((item) => isPlainObject(item) && item !== exceptDef && item.code === code) ? spec.label : null;
+  }
+  function renameCodeReferences(kind, oldCode, newCode) {
+    if (oldCode === newCode) return;
+    const refTypes = Object.keys(REF_KIND).filter((key) => REF_KIND[key] === kind);
+    const walk = (val) => {
+      if (!val || typeof val !== 'object') return;
+      if (Array.isArray(val)) { val.forEach(walk); return; }
+      if (refTypes.includes(val.type) && val.code === oldCode) val.code = newCode;
+      if (kind === 'event' && val.eventCode === oldCode) val.eventCode = newCode;
+      Object.keys(val).forEach((k) => { if (k !== 'type') walk(val[k]); });
+    };
+    [seed.events, seed.effects, seed.motions, seed.edicts, seed.diplomacy, seed.actions, draftGates, draftConds].forEach(walk);
+    draftGates.forEach((dg) => {
+      if (dg && dg.output && dg.output.targetId === `${kind}:${oldCode}`) dg.output.targetId = `${kind}:${newCode}`;
+    });
+    const posKey = `${kind}:${oldCode}`;
+    if (Object.prototype.hasOwnProperty.call(manualPositions, posKey)) {
+      manualPositions[`${kind}:${newCode}`] = manualPositions[posKey];
+      delete manualPositions[posKey];
+    }
+  }
+  function applyEditorInput(input) {
     const editor = input.closest('.editor');
-    if (!editor) return;
-    const node = detailTargets.get(activeDetailId);
-    if (!node) return;
+    if (!editor) return { ok: true, changed: false };
+    const node = detailTargets.get(activeDetailId) || detailTargets.get(`node:${editor.getAttribute('data-editor-node')}`);
+    if (!node) return { ok: true, changed: false };
     const prop = input.dataset.prop;
-    if (!prop) return;
-    if (node.kind === 'gate') return;
+    if (!prop || node.kind === 'gate') return { ok: true, changed: false };
     if (node.kind === 'cond') {
       const cond = node.cond;
-      if (!cond) return;
+      if (!cond) return { ok: true, changed: false };
       if (prop === '__type') {
         if (COND_TYPE_OPTIONS.some(([v]) => v === input.value) && input.value !== cond.type) {
           resetCondForType(cond, input.value);
-          saveDraft();
-          reloadKeepDetail(activeDetailId);
+          return { ok: true, changed: true, typeChanged: true };
         }
-        return;
+        return { ok: true, changed: false };
       }
       const value = readEditorValue(input);
       if (prop === 'code') {
         const code = String(value).trim();
-        if (!code) return;
+        if (!code) return { ok: true, changed: false, emptyCode: true };
         cond.code = code;
       } else {
         cond[prop] = value;
       }
-      // 改成日期条件或修改日期后，取消自由摆放的手动位置，让节点回到时间轴上按月对齐（仅纵向的手动排布保留）
       if (cond.type === 'date' || prop === 'year' || prop === 'month') {
         const ownerNode = node.ownerNode || (node.owner && node.owner.kind === 'gate' ? node.owner.target : node.owner) || null;
         if (ownerNode) dropFreePosition(ownerNode.id);
       }
-      saveDraft();
-      if (reload) reloadKeepDetail(activeDetailId);
-      return;
+      return { ok: true, changed: true };
     }
     const def = node.def;
-    if (!def) return;
+    if (!def) return { ok: true, changed: false };
     const value = readEditorValue(input);
     if (prop === 'code') {
       const code = String(value).trim();
-      if (!code) { input.value = def.code; return; }
-      const pool = node.kind === 'event' ? seed.events : node.kind === 'effect' ? seed.effects : node.kind === 'motion' ? seed.motions : node.kind === 'edict' ? seed.edicts : node.kind === 'diplomacy' ? seed.diplomacy : seed.actions;
-      if (pool.some((item) => item !== def && item.code === code)) {
-        alert(`代号「${code}」已存在`);
-        input.value = def.code;
-        return;
+      if (!code) return { ok: true, changed: false, emptyCode: true };
+      if (code === def.code) return { ok: true, changed: false };
+      const owner = codeConflictForDef(node.kind, code, def);
+      if (owner) {
+        return { ok: false, changed: false, errorMsg: node.kind === 'effect' ? `代号「${code}」已被${owner}占用，效果代号在独立效果、事件内嵌效果、动议内嵌效果与过期效果之间必须全局唯一。` : `代号「${code}」已存在（${owner}代号重复）` };
       }
+      const oldCode = def.code;
       def.code = code;
-    } else {
-      def[prop] = value;
+      renameCodeReferences(node.kind, oldCode, code);
+      const oldDetailId = `node:${node.kind}:${oldCode}`;
+      const newDetailId = `node:${node.kind}:${code}`;
+      if (activeDetailId === oldDetailId) activeDetailId = newDetailId;
+      const oldNodeId = `${node.kind}:${oldCode}`;
+      const newNodeId = `${node.kind}:${code}`;
+      if (selectionState) {
+        if (selectionState.detailId === oldDetailId) {
+          selectionState.detailId = newDetailId;
+          selectionState.targetDetail = newDetailId;
+        }
+        if (selectionState.nodeId === oldNodeId) selectionState.nodeId = newNodeId;
+        if (selectionState.fromId === oldNodeId) selectionState.fromId = newNodeId;
+        if (selectionState.toId === oldNodeId) selectionState.toId = newNodeId;
+      }
+      return { ok: true, changed: true, codeRenamed: true, oldCode, newCode: code };
     }
-    saveDraft();
-    if (reload) reloadKeepDetail(activeDetailId);
+    const changed = def[prop] !== value;
+    def[prop] = value;
+    return { ok: true, changed };
   }
 
   const COND_NUMERIC_FIELDS = ['year', 'month', 'tier', 'option'];
@@ -2078,80 +2760,246 @@
     else if (field === 'option') n = Math.max(0, n);
     return n;
   }
-  function applyCondField(input, reload) {
+  function applyCondField(input) {
     const cond = getEditRef(input.dataset.condref);
-    if (!cond) return;
+    if (!cond) return { ok: true, changed: false };
     const field = input.dataset.condField;
     if (field === '__type') {
       const next = input.value;
       const allowed = next === 'now' || next === 'manual' || COND_TYPE_OPTIONS.some(([v]) => v === next);
-      if (!allowed || next === cond.type) return;
+      if (!allowed || next === cond.type) return { ok: true, changed: false };
       resetCondForType(cond, next);
       if (next === 'date') clearManualForCond(cond);
-      saveDraft();
-      reloadKeepDetail(activeDetailId);
-      return;
+      return { ok: true, changed: true, typeChanged: true };
     }
-    if (!field || field === 'type') return;
-    cond[field] = condFieldValue(input, field);
+    if (!field || field === 'type') return { ok: true, changed: false };
+    const value = condFieldValue(input, field);
+    const changed = cond[field] !== value || (cond.type === 'eventOption' && field === 'code' && cond.option !== 0);
+    cond[field] = value;
     if (cond.type === 'eventOption' && field === 'code') cond.option = 0;
     if (cond.type === 'date' && (field === 'year' || field === 'month')) clearManualForCond(cond);
-    saveDraft();
-    if (reload) reloadKeepDetail(activeDetailId);
+    return { ok: true, changed };
   }
-  function applyEffField(input, reload) {
+  function applyEffField(input) {
     const eff = getEditRef(input.dataset.effref);
-    if (!eff) return;
+    if (!eff) return { ok: true, changed: false };
     const field = input.dataset.effField;
-    if (!field) return;
-    if (field === 'name' || field === 'target') eff[field] = input.value;
-    else eff[field] = readEditorValue(input);
-    saveDraft();
-    if (reload) reloadKeepDetail(activeDetailId);
+    if (!field) return { ok: true, changed: false };
+    if (field === 'code') {
+      const code = String(input.value).trim();
+      if (!code) return { ok: true, changed: false, emptyCode: true };
+      if (code === eff.code) return { ok: true, changed: false };
+      const owner = effectCodeConflictIn(seed, code, eff);
+      if (owner) return { ok: false, changed: false, errorMsg: `效果代号「${code}」已被${owner}占用，全局效果代号不允许重复` };
+      const oldCode = eff.code;
+      eff.code = code;
+      renameCodeReferences('effect', oldCode, code);
+      const oldDetailId = `node:effect:${oldCode}`;
+      const newDetailId = `node:effect:${code}`;
+      if (activeDetailId === oldDetailId) activeDetailId = newDetailId;
+      const oldNodeId = `effect:${oldCode}`;
+      const newNodeId = `effect:${code}`;
+      if (selectionState) {
+        if (selectionState.detailId === oldDetailId) {
+          selectionState.detailId = newDetailId;
+          selectionState.targetDetail = newDetailId;
+        }
+        if (selectionState.nodeId === oldNodeId) selectionState.nodeId = newNodeId;
+        if (selectionState.fromId === oldNodeId) selectionState.fromId = newNodeId;
+        if (selectionState.toId === oldNodeId) selectionState.toId = newNodeId;
+      }
+      return { ok: true, changed: true, codeRenamed: true, oldCode, newCode: code };
+    }
+    const nextVal = field === 'name' || field === 'target' ? input.value : readEditorValue(input);
+    const changed = eff[field] !== nextVal;
+    eff[field] = nextVal;
+    return { ok: true, changed };
   }
   function applyOptField(input) {
     const node = detailTargets.get(activeDetailId);
     const opt = node?.def?.options?.[Number(input.dataset.optIdx)];
-    if (!opt) return;
-    if (input.dataset.optField === 'text') opt.text = input.value;
-    saveDraft();
+    if (!opt) return { ok: true, changed: false };
+    if (input.dataset.optField === 'text') {
+      const changed = opt.text !== input.value;
+      opt.text = input.value;
+      return { ok: true, changed };
+    }
+    return { ok: true, changed: false };
   }
-  function applyModField(input, reload) {
+  function applyModField(input) {
     const mods = getEditRef(input.dataset.modList);
     const mod = mods?.[Number(input.dataset.modI)];
-    if (!mod) return;
+    if (!mod) return { ok: true, changed: false };
     const field = input.dataset.modField;
-    mod[field] = field === 'value' ? readEditorValue(input) : input.value;
-    saveDraft();
-    if (reload) reloadKeepDetail(activeDetailId);
+    const nextVal = field === 'value' ? readEditorValue(input) : input.value;
+    const changed = mod[field] !== nextVal;
+    mod[field] = nextVal;
+    return { ok: true, changed };
   }
-
+  function applyOptModeField(input) {
+    const node = detailTargets.get(activeDetailId);
+    const opt = node?.def?.options?.[Number(input.dataset.optIdx)];
+    if (!opt) return { ok: true, changed: false };
+    const nextMode = input.value === 'any' ? 'any' : 'all';
+    const changed = opt.conditionMode !== nextMode;
+    opt.conditionMode = nextMode;
+    return { ok: true, changed };
+  }
+  function dispatchEditorApply(t) {
+    if (t.matches('[data-condref][data-cond-field]')) return applyCondField(t);
+    if (t.matches('[data-effref][data-eff-field]')) return applyEffField(t);
+    if (t.matches('[data-opt-mode]')) return applyOptModeField(t);
+    if (t.matches('[data-opt-field]')) return applyOptField(t);
+    if (t.matches('[data-mod-list][data-mod-field]')) return applyModField(t);
+    if (t.matches('[data-prop]')) return applyEditorInput(t);
+    return { ok: true, changed: false };
+  }
+  function revertControlToModel(t) {
+    let val;
+    if (t.matches('[data-eff-field]')) { const eff = getEditRef(t.dataset.effref); val = eff?.[t.dataset.effField]; }
+    else if (t.matches('[data-cond-field]')) { const cond = getEditRef(t.dataset.condref); val = cond?.[t.dataset.condField]; }
+    else if (t.matches('[data-prop]')) { const node = detailTargets.get(activeDetailId); val = node?.def?.[t.dataset.prop]; }
+    if (val !== undefined && 'value' in t) t.value = val;
+  }
+  function updateCanvasNodeLabel(nodeId, name) {
+    const nodeObj = nodes.get(nodeId);
+    const target = [...svg.querySelectorAll('g[data-node]')].find((g) => g.getAttribute('data-node') === nodeId);
+    if (!target) return;
+    svgNodeSigs.delete(target);
+    const titleEl = [...target.children].find((c) => c.tagName.toLowerCase() === 'title');
+    if (titleEl) {
+      if (nodeObj && SOURCE_LABELS[nodeObj.kind]) titleEl.textContent = `${SOURCE_LABELS[nodeObj.kind]} · ${name || ''}`;
+      else if (target.classList.contains('node-source')) {
+        const prevTitle = titleEl.textContent || '';
+        const sepIdx = prevTitle.indexOf(' · ');
+        titleEl.textContent = `${sepIdx >= 0 ? prevTitle.slice(0, sepIdx + 3) : ''}${name || ''}`;
+      } else titleEl.textContent = name || '';
+    }
+    const textEl = [...target.children].find((c) => c.tagName.toLowerCase() === 'text' && c.classList.contains('node-text'));
+    if (textEl && nodeObj) {
+      let maxChars = 4; let lineH = 11;
+      if (target.classList.contains('motion-effect')) { maxChars = 5; }
+      else if (target.classList.contains('node-effect')) { maxChars = 4; }
+      else if (target.classList.contains('node-event')) { maxChars = 8; lineH = 13; }
+      else if (target.classList.contains('node-motion')) { maxChars = 7; lineH = 11; }
+      else { maxChars = 6; lineH = 11; }
+      const lines = wrapText(name || nodeObj.code || '', maxChars, 2);
+      const x = Number(textEl.getAttribute('x')) || 0;
+      const y = Number(textEl.getAttribute('y')) || 0;
+      textEl.setAttribute('y', y); // 保留原基线位置，tspan 用 dy 相对定位
+      const tspans = lines.map((line, i) => {
+        const ts = document.createElementNS(SVG_NS, 'tspan');
+        ts.setAttribute('x', String(x));
+        ts.setAttribute('dy', i === 0 ? '0' : String(lineH));
+        ts.textContent = line;
+        return ts;
+      });
+      textEl.replaceChildren(...tspans);
+    }
+    if (nodeObj) nodeObj.name = name || nodeObj.code;
+    const detailKey = `node:${nodeId}`;
+    const d = details.get(detailKey);
+    if (d && nodeObj) d.title = `${nodeObj.name}${nodeObj.name !== nodeObj.code ? `（${nodeObj.code}）` : ''}`;
+    if (activeDetailId === detailKey && d) detailTitle.textContent = d.title;
+  }
   detailBody.addEventListener('input', (event) => {
     const t = event.target;
     if (!t || !t.matches) return;
-    if (t.matches('[data-condref][data-cond-field]')) { if (t.tagName !== 'SELECT') applyCondField(t, false); return; }
-    if (t.matches('[data-effref][data-eff-field]')) { if (t.tagName !== 'SELECT') applyEffField(t, false); return; }
-    if (t.matches('[data-opt-field]')) { applyOptField(t); return; }
-    if (t.matches('[data-mod-list][data-mod-field]')) { if (t.tagName !== 'SELECT') applyModField(t, false); return; }
-    if (t.matches('[data-prop]')) applyEditorInput(t, false);
+    if (t.tagName === 'SELECT' || t.type === 'checkbox') return; // 下拉/勾选统一在 change 处理一次
+    if (t.matches('[data-prop="code"], [data-eff-field="code"]')) return; // 代号在失焦 change 时一次性校验并提交，避免逐键冲突弹窗
+    if (!t.matches('[data-condref][data-cond-field], [data-effref][data-eff-field], [data-opt-field], [data-mod-list][data-mod-field], [data-prop]')) return;
+    const res = dispatchEditorApply(t);
+    if (!res.ok) {
+      if (res.errorMsg) window.alert(res.errorMsg);
+      revertControlToModel(t);
+      return;
+    }
+    if (res.codeRenamed) {
+      scheduleDraftSave();
+      refreshView({ detailId: activeDetailId, rebuildDetail: false, preserveFocus: true });
+      return;
+    }
+    if (res.changed) {
+      if ((t.matches('[data-prop]') && t.dataset.prop === 'name')) {
+        const node = detailTargets.get(activeDetailId);
+        if (node) updateCanvasNodeLabel(node.id, node.def?.name ?? '');
+      } else if (t.matches('[data-eff-field="name"]')) {
+        const eff = getEditRef(t.dataset.effref);
+        if (eff) {
+          const effNode = nodeList.find((n) => n.kind === 'effect' && n.def === eff);
+          updateCanvasNodeLabel(effNode ? effNode.id : `effect:${eff.code}`, eff.name ?? '');
+        }
+      }
+      scheduleDraftSave();
+    }
   });
+  function syncEditorCodeLabelsAfterRename(oldCode, newCode) {
+    const activeNode = detailTargets.get(activeDetailId);
+    const kind = activeNode ? activeNode.kind : '';
+    detailBody.querySelectorAll('.editor[data-editor-node]').forEach((ed) => {
+      if (activeNode) ed.setAttribute('data-editor-node', activeNode.id);
+    });
+    detailBody.querySelectorAll('.ce-eff__code').forEach((span) => {
+      const card = span.closest('.ce-eff') || span.parentElement;
+      const codeInput = card ? card.querySelector('[data-eff-field="code"]') : null;
+      const eff = codeInput ? getEditRef(codeInput.dataset.effref) : null;
+      if (eff && span.textContent !== (eff.code || '')) span.textContent = eff.code || '';
+    });
+    detailBody.querySelectorAll('input[data-eff-field="code"]').forEach((inp) => {
+      const eff = getEditRef(inp.dataset.effref);
+      if (eff && inp.value !== (eff.code ?? '')) inp.value = eff.code ?? '';
+    });
+    detailBody.querySelectorAll('input[data-prop="code"]').forEach((inp) => {
+      if (activeNode?.def && inp.value !== (activeNode.def.code ?? '')) inp.value = activeNode.def.code ?? '';
+    });
+    detailBody.querySelectorAll('select[data-cond-field="code"], select[data-prop="eventCode"]').forEach((sel) => {
+      Array.from(sel.options).forEach((opt) => { if (opt.value === oldCode) opt.value = newCode; });
+      if (sel.dataset.condField) {
+        const cond = getEditRef(sel.dataset.condref);
+        if (cond) sel.value = String(cond.code ?? '');
+      } else if (activeNode?.def && kind === 'event') {
+        sel.value = String(activeNode.def.eventCode ?? '');
+      }
+    });
+    detailBody.querySelectorAll('.editor__note').forEach((note) => {
+      if (kind === 'effect' && activeNode?.def && note.textContent.startsWith('代号：')) {
+        const sep = note.textContent.indexOf(' · ');
+        note.textContent = `代号：${activeNode.def.code}${sep >= 0 ? note.textContent.slice(sep) : ''}`;
+      }
+    });
+  }
   detailBody.addEventListener('change', (event) => {
     const t = event.target;
     if (!t || !t.matches) return;
-    if (t.matches('[data-condref][data-cond-field]')) { applyCondField(t, true); return; }
-    if (t.matches('[data-effref][data-eff-field]')) { applyEffField(t, true); return; }
-    if (t.matches('[data-opt-mode]')) {
-      const node = detailTargets.get(activeDetailId);
-      const opt = node?.def?.options?.[Number(t.dataset.optIdx)];
-      if (!opt) return;
-      opt.conditionMode = t.value === 'any' ? 'any' : 'all';
-      saveDraft();
-      reloadKeepDetail(activeDetailId);
+    if (!t.matches('[data-condref][data-cond-field], [data-effref][data-eff-field], [data-opt-mode], [data-opt-field], [data-mod-list][data-mod-field], [data-prop]')) return;
+    const isSelectOrCheck = t.tagName === 'SELECT' || t.type === 'checkbox';
+    const res = dispatchEditorApply(t);
+    if (!res.ok) {
+      if (res.errorMsg) window.alert(res.errorMsg);
+      revertControlToModel(t);
+      refreshView({ detailId: activeDetailId, rebuildDetail: false, preserveFocus: true });
       return;
     }
-    if (t.matches('[data-opt-field]')) { applyOptField(t); saveDraft(); reloadKeepDetail(activeDetailId); return; }
-    if (t.matches('[data-mod-list][data-mod-field]')) { applyModField(t, true); return; }
-    if (t.matches('[data-prop]')) applyEditorInput(t, true);
+    if (isSelectOrCheck) {
+      saveDraft();
+      refreshView({ detailId: activeDetailId, rebuildDetail: true, preserveFocus: true });
+      return;
+    }
+    if (res.emptyCode) {
+      revertControlToModel(t);
+      ensureDraftSaveScheduled();
+      return;
+    }
+    if (res.codeRenamed) {
+      saveDraft();
+      refreshView({ detailId: activeDetailId, rebuildDetail: false, preserveFocus: true });
+      syncEditorCodeLabelsAfterRename(res.oldCode, res.newCode);
+      return;
+    }
+    if (res.changed) scheduleDraftSave();
+    else ensureDraftSaveScheduled(); // 输入阶段已写入模型并排好防抖时不重复保存、不重置 timer
+    // 重建图模型与 details Map、键控对账并刷新上方 sections 容器；不动下方 editor 表单与焦点
+    refreshView({ detailId: activeDetailId, rebuildDetail: false, preserveFocus: true });
   });
   function removeConditionFromSeed(cond) {
     let removed = false;
@@ -2257,27 +3105,26 @@
     }
     return changed;
   }
-  function requestDeleteEdge(edgeIndex) {
-    const edge = edges[Number(edgeIndex)];
+  function requestDeleteEdge(ref) {
+    const edge = resolveEdgeRef(ref);
     if (!edge) return;
+    const edgeIndex = edges.indexOf(edge);
     const fromName = edge.from?.name || edge.from?.code || edge.from?.id || '';
     const toName = edge.to?.name || edge.to?.code || edge.to?.id || '';
     if (!window.confirm(`确定删除这条连线（${fromName} → ${toName}）？\n只会移除这条关系 / 条件，两端节点会保留。`)) return;
     if (!removeEdgeRelation(Number(edgeIndex))) { window.alert('这条连线是自动派生的，未找到可移除的条件。'); return; }
-    saveDraft();
-    reloadKeepDetail(null);
+    commitStructure(null);
   }
   detailBody.addEventListener('click', (event) => {
     const btn = event.target.closest?.('[data-action]');
     if (!btn) return;
     const action = btn.dataset.action;
     const node = detailTargets.get(activeDetailId);
-    const reload = (id = activeDetailId) => { saveDraft(); reloadKeepDetail(id); };
+    const reload = (id = activeDetailId) => { commitStructure(id); };
     const editList = () => getEditRef(btn.dataset.list);
 
     if (action === 'delete-edge') {
-      const edgeIndex = Number(btn.dataset.edgeIndex);
-      requestDeleteEdge(Number.isFinite(edgeIndex) ? edgeIndex : Number(String(activeDetailId || '').replace(/^edge:/, '')));
+      requestDeleteEdge(btn.dataset.edgeRef || activeDetailId);
       return;
     }
 
@@ -2286,9 +3133,7 @@
       if (!window.confirm('确定删除这个草稿与门？')) return;
       const idx = draftGates.indexOf(node.draftGate);
       if (idx >= 0) draftGates.splice(idx, 1);
-      saveDraft();
-      sessionStorage.removeItem('ekf.tree.reopen');
-      location.reload();
+      commitStructure(null);
       return;
     }
     if (action === 'delete-node') {
@@ -2303,9 +3148,7 @@
         } else {
           removeConditionFromSeed(node.cond);
         }
-        saveDraft();
-        sessionStorage.removeItem('ekf.tree.reopen');
-        location.reload();
+        commitStructure(null);
         return;
       }
       const listFor = node.kind === 'event' ? seed.events : node.kind === 'effect' ? seed.effects : node.kind === 'motion' ? seed.motions : node.kind === 'edict' ? seed.edicts : node.kind === 'diplomacy' ? seed.diplomacy : node.kind === 'action' ? seed.actions : null;
@@ -2313,9 +3156,7 @@
         const idx = listFor.indexOf(node.def);
         if (idx >= 0) listFor.splice(idx, 1);
       }
-      saveDraft();
-      sessionStorage.removeItem('ekf.tree.reopen');
-      location.reload();
+      commitStructure(null);
       return;
     }
     if (action === 'add-group') {
@@ -2859,9 +3700,8 @@
     return clamp(Math.round((x - LEFT) / MONTH_W), 0, 720);
   }
   // 时间轴吸附带：从时间轴底板顶部（axisY - 46）向下一直到画布底部
-  const TIMELINE_SNAP_TOP = axisY - 46;
   function isNearTimeline(pt) {
-    return Boolean(pt) && pt.y >= TIMELINE_SNAP_TOP;
+    return Boolean(pt) && pt.y >= axisY - 46;
   }
   function makeNewEffectDef(code) {
     return { uid: uniqueUid('d'), code, name: '新效果', months: 0, delayMonths: 0, manual: false, triggerGroups: [], vetoGroups: [], endGroups: [], mods: [{ target: 'empire:treasury', value: 1 }] };
@@ -2927,16 +3767,14 @@
     } else {
       return;
     }
-    saveDraft();
-    if (reopenId) reloadKeepDetail(reopenId);
-    else location.reload();
+    commitStructure(reopenId || null);
   }
 
   // 连线草稿与拖入关系
   const linkHintEl = document.getElementById('link-hint');
   function clearPendingLink() {
     pendingLink = null;
-    if (linkHintEl) linkHintEl.hidden = true;
+    if (linkHintEl) setHidden(linkHintEl, true);
     document.querySelectorAll('.node-source-pending').forEach((el) => el.classList.remove('node-source-pending'));
   }
   function setPendingLink(kind, fromId) {
@@ -2944,7 +3782,7 @@
     const from = nodes.get(fromId);
     const kindLabel = kind === 'veto' ? '否决 ×' : kind === 'cancel' ? '取消 ×' : '条件箭头';
     if (linkHintEl) {
-      linkHintEl.hidden = false;
+      setHidden(linkHintEl, false);
       linkHintEl.textContent = `已从「${from ? (from.name || from.code || from.id) : fromId}」选择「${kindLabel}」起点，请点击目标节点完成连线。按 Esc 取消。`;
     }
   }
@@ -2959,7 +3797,7 @@
   }
   function showLinkError(text) {
     if (linkHintEl) {
-      linkHintEl.hidden = false;
+      setHidden(linkHintEl, false);
       linkHintEl.textContent = text;
     } else {
       window.alert(text);
@@ -2981,8 +3819,7 @@
       if (kind === 'cancel' && toNode.kind === 'event') { showLinkError('事件不支持取消 ×，只能否决 ×。'); return; }
       if ((kind === 'veto' || kind === 'cancel') && toNode.kind === 'motion') { showLinkError('动议只支持普通条件箭头。'); return; }
       fromNode.draftGate.output = { targetId, linkKind: kind };
-      saveDraft();
-      reloadKeepDetail(null);
+      commitStructure(null);
       return;
     }
     if (toNode.isDraftGate) {
@@ -2990,8 +3827,7 @@
       const cond = sourceNodeToCondition(fromNode);
       if (!cond) { showLinkError('该节点不能作为条件来源。'); return; }
       toNode.draftGate.inputs.push(cond);
-      saveDraft();
-      reloadKeepDetail(null);
+      commitStructure(null);
       return;
     }
     const cond = sourceNodeToCondition(fromNode);
@@ -3017,6 +3853,7 @@
           def.endGroups.push([cond]); changed = true;
         } else showLinkError('内嵌效果由选项触发，普通条件请连到独立效果或事件。');
       } else if (kind === 'normal') {
+        def.manual = false;
         if (!Array.isArray(def.triggerGroups)) def.triggerGroups = (def.trigger && def.trigger.type !== 'manual') ? [[def.trigger]] : [];
         delete def.trigger;
         def.triggerGroups.push([cond]); changed = true;
@@ -3041,8 +3878,7 @@
       showLinkError('目标节点不能接收该关系。');
     }
     if (changed) {
-      saveDraft();
-      reloadKeepDetail(null);
+      commitStructure(null);
     }
   }
 
@@ -3134,9 +3970,9 @@
       return;
     }
     if (payload === 'new:gate') {
-      draftGates.push({ uid: uniqueUid('gate'), kind: 'and', cx: pt.x, cy: pt.y, inputs: [], output: null });
-      saveDraft();
-      reloadKeepDetail(`node:draftgate:${draftGates[draftGates.length - 1].uid}`);
+      const uid = uniqueUid('gate');
+      draftGates.push({ uid, kind: 'and', cx: pt.x, cy: pt.y, inputs: [], output: null });
+      commitStructure(`node:draftgate:${uid}`);
       return;
     }
     if (payload === 'new:cond' || payload === 'new:datecond') {
@@ -3147,13 +3983,11 @@
       const target = condDropTargetAt(pt.x, pt.y);
       if (target) {
         attachCondToNode(target, cond, condDropPlacement(target, pt));
-        saveDraft();
-        reloadKeepDetail(`node:${target.id}`);
+        commitStructure(`node:${target.id}`);
       } else {
         const uid = uniqueUid('c');
         draftConds.push({ uid, cond, cx: pt.x, cy: pt.y });
-        saveDraft();
-        reloadKeepDetail(`node:draftcond:${uid}`);
+        commitStructure(`node:draftcond:${uid}`);
       }
       return;
     }
@@ -3249,8 +4083,8 @@
   }
   function setDragHint(text) {
     if (!linkHintEl) return;
-    if (text) { linkHintEl.hidden = false; linkHintEl.textContent = text; }
-    else if (!pendingLink) linkHintEl.hidden = true;
+    if (text) { setHidden(linkHintEl, false); linkHintEl.textContent = text; }
+    else if (!pendingLink) setHidden(linkHintEl, true);
   }
   // 时间轴吸附参考线
   let timelineGuideEl = null;
@@ -3439,80 +4273,79 @@
   });
   function endNodeDrag(event) {
     if (!dragState) return;
+    if (event && event.pointerId !== undefined && event.pointerId !== dragState.pointerId) return;
     const st = dragState;
     dragState = null;
     document.body.classList.remove('is-dragging');
     st.nodeEl.classList.remove('node-dragging');
+    st.nodeEl.removeAttribute('transform');
     setSnapHighlight(null);
     setTimelineGuide(null);
-    if (st.captured) { try { svg.releasePointerCapture(st.pointerId); } catch { /* ignore */ } }
-    if (!st.moved) { st.nodeEl.removeAttribute('transform'); return; }
+    clearCondColHighlight();
+    clearEffectRowHighlight();
+    if (st.captured && event && event.type !== 'lostpointercapture') { try { svg.releasePointerCapture(st.pointerId); } catch { /* ignore */ } }
+
+    const cancelled = !event || event.type === 'pointercancel' || event.type === 'lostpointercapture';
+    if (cancelled) {
+      if (st.moved) suppressClickUntil = performance.now() + 300;
+      if (!pendingLink) setDragHint('');
+      return;
+    }
+    if (!st.moved) return;
     suppressClickUntil = performance.now() + 400;
-    const cancelled = event && event.type === 'pointercancel';
-    const pt = event && !cancelled && Number.isFinite(event.clientX) ? clientToSvg(event.clientX, event.clientY) : (st.lastPt || { x: st.startX, y: st.startY });
+    const pt = Number.isFinite(event.clientX) ? clientToSvg(event.clientX, event.clientY) : (st.lastPt || { x: st.startX, y: st.startY });
     const dx = pt.x - st.startX;
     const dy = pt.y - st.startY;
     const snap = computeDragSnap(st, pt, dx, dy) || st.snap;
     if (!snap) setDragHint('');
-    // 已吸附小条件菱形：改挂到菱形列（且）/事件本体（新或组），或拖到空白拆成浮动条件
     if (st.kind === 'attached-cond') {
       if (snap && snap.kind === 'move-cond') {
         const changed = moveAttachedCond(st.ownerNode, st.cond, st.sourceGroupIndex, snap.target, snap.placement);
-        if (!changed) { st.nodeEl.removeAttribute('transform'); setDragHint(''); return; }
-        saveDraft();
-        reloadKeepDetail(`node:${snap.target.id}`);
+        if (!changed) { setDragHint(''); return; }
+        commitStructure(`node:${snap.target.id}`);
         return;
       }
       if (snap && snap.kind === 'detach-cond') {
         const uid = detachAttachedCond(st.ownerNode, st.cond, snap.x, snap.y);
-        if (!uid) { st.nodeEl.removeAttribute('transform'); return; }
-        saveDraft();
-        reloadKeepDetail(`node:draftcond:${uid}`);
+        if (!uid) return;
+        commitStructure(`node:draftcond:${uid}`);
         return;
       }
-      st.nodeEl.removeAttribute('transform');
       return;
     }
     const node = st.node;
     const newX = st.origX + dx;
     const newY = st.origY + dy;
 
-    // 内嵌效果拖出：解绑 / 改挂；留在父节点范围内则复位不改数据
     if (node.kind === 'effect' && node.inline) {
       if (snap && (snap.kind === 'unbind' || snap.kind === 'unbind-date')) {
         const def = unbindRawInline(node.def, {
           dateMonth: snap.kind === 'unbind-date' ? snap.month : null,
           pos: snap.kind === 'unbind' ? { x: newX, y: newY } : null,
         });
-        saveDraft();
-        reloadKeepDetail(`node:effect:${def.code}`);
+        commitStructure(`node:effect:${def.code}`);
         return;
       }
       if (snap && snap.kind === 'rebind') {
         detachInlineRaw(node.def);
         applyEffectToTarget(snap.target, node.def, snap.effectTarget, pt);
-        saveDraft();
-        reloadKeepDetail(`node:effect:${node.code}`);
+        commitStructure(`node:effect:${node.code}`);
         return;
       }
-      st.nodeEl.removeAttribute('transform');
       return;
     }
 
     if (snap && snap.kind === 'date') {
       shiftNodeDates(node, snap.month);
-      // 时间轴吸附：横向跟随月份刻度，纵向保留手动拖到的位置（同一时间的节点可自由上下排布）
       manualPositions[node.id] = { y: Math.max(laneStartY, newY) };
-      saveDraft();
-      reloadKeepDetail(`node:${node.id}`);
+      commitStructure(`node:${node.id}`);
       return;
     }
     if (snap && snap.kind === 'newdate') {
       if (addDateToDef(node.kind, node.def, snap.month)) {
         manualPositions[node.id] = { y: Math.max(laneStartY, newY) };
       }
-      saveDraft();
-      reloadKeepDetail(`node:${node.id}`);
+      commitStructure(`node:${node.id}`);
       return;
     }
     if (snap && snap.kind === 'attach-effect') {
@@ -3521,16 +4354,14 @@
       if (idx >= 0) seed.effects.splice(idx, 1);
       delete manualPositions[node.id];
       applyEffectToTarget(snap.target, def, snap.effectTarget, pt);
-      saveDraft();
-      reloadKeepDetail(`node:effect:${node.code}`);
+      commitStructure(`node:effect:${node.code}`);
       return;
     }
     if (snap && snap.kind === 'attach-cond') {
       const idx = draftConds.indexOf(node.draftCond);
       if (idx >= 0) draftConds.splice(idx, 1);
       attachCondToNode(snap.target, node.cond, snap.placement);
-      saveDraft();
-      reloadKeepDetail(`node:${snap.target.id}`);
+      commitStructure(`node:${snap.target.id}`);
       return;
     }
 
@@ -3543,11 +4374,11 @@
     } else {
       manualPositions[node.id] = { x: newX, y: newY };
     }
-    saveDraft();
-    reloadKeepDetail(`node:${node.id}`);
+    commitStructure(`node:${node.id}`);
   }
   svg.addEventListener('pointerup', endNodeDrag);
   svg.addEventListener('pointercancel', endNodeDrag);
+  svg.addEventListener('lostpointercapture', endNodeDrag);
 
   // Esc 取消待连接；Delete / Backspace 删除当前选中的连线
   document.addEventListener('keydown', (event) => {
@@ -3557,7 +4388,7 @@
     const t = event.target;
     if (t && t.matches && t.matches('input, textarea, select, [contenteditable="true"]')) return;
     event.preventDefault();
-    requestDeleteEdge(Number(String(activeDetailId).slice(5)));
+    requestDeleteEdge(activeDetailId);
   });
 
   // 导出 / 清除草稿
@@ -3594,6 +4425,7 @@
         if (!inline && linkKind === 'normal') {
           if (!Array.isArray(eff.triggerGroups)) eff.triggerGroups = (eff.trigger && eff.trigger.type !== 'manual') ? [[eff.trigger]] : [];
           delete eff.trigger;
+          eff.manual = false;
           eff.triggerGroups.push(inputs);
         } else if (linkKind === 'veto') {
           ensureArray(eff, 'vetoGroups').push(inputs);
@@ -3610,6 +4442,10 @@
         }
       }
     });
+    const stripRuntime = (item, keys) => keys.forEach((key) => { delete item[key]; });
+    out.effects.forEach((item) => stripRuntime(item, ['triggered', 'autoFired', 'delayCount', 'delayMonth']));
+    out.events.forEach((item) => stripRuntime(item, ['autoFired', 'delayCount', 'delayMonth']));
+    out.motions.forEach((item) => stripRuntime(item, ['autoFired', 'delayCount', 'delayMonth']));
     out.exportedAt = new Date().toISOString();
     return out;
   }
@@ -3621,44 +4457,371 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  document.getElementById('export-seed')?.addEventListener('click', () => {
+  function runExport(kind) {
+    const flushRes = flushDraft();
     const payload = buildExportSeed();
-    const text = `/* 帝国编年 · 正式内容种子（由事件与效果路线图导出，可用此文件覆盖 content/ekf-content.js） */\nwindow.__EKF_CONTENT__ = ${JSON.stringify(payload, null, 2)};\n`;
-    downloadFile('ekf-content.js', text, 'application/javascript');
-  });
-  document.getElementById('export-json')?.addEventListener('click', () => {
-    const payload = buildExportSeed();
-    downloadFile('ekf-content-draft.json', JSON.stringify(payload, null, 2), 'application/json');
-  });
-  document.getElementById('clear-draft')?.addEventListener('click', () => {
-    if (!usingDraft) { window.alert('当前没有本地草稿。'); return; }
-    if (!window.confirm('确定放弃本地草稿，重新读取正式种子吗？')) return;
-    try { localStorage.removeItem(DRAFT_KEY); sessionStorage.removeItem('ekf.tree.reopen'); } catch { /* ignore */ }
-    location.reload();
-  });
+    if (kind === 'js') {
+      const text = `/* 帝国编年 · 正式内容种子（由事件与效果路线图导出，可用此文件覆盖 content/ekf-content.js） */\nwindow.__EKF_CONTENT__ = ${JSON.stringify(payload, null, 2)};\n`;
+      downloadFile('ekf-content.js', text, 'application/javascript');
+    } else {
+      downloadFile('ekf-content-draft.json', JSON.stringify(payload, null, 2), 'application/json');
+    }
+    if (!flushRes.ok && !flushRes.conflict && !flushRes.quarantined) {
+      lastStatusOverride = `已导出当前内存内容，但草稿未落盘（保存失败，更改仍在当前页面内存中）`;
+      updateDraftStatus();
+      renderNotices();
+    }
+  }
+  document.getElementById('export-seed')?.addEventListener('click', () => runExport('js'));
+  document.getElementById('export-json')?.addEventListener('click', () => runExport('json'));
 
-  // 顶部状态
-  if (usingDraft) {
-    const st = document.getElementById('draft-status');
-    if (st) st.textContent = '已载入本地草稿（自动保存）· 点「导出 JS」覆盖 content/ekf-content.js';
+  function writeClearTombstone() {
+    const rd = safeGetItem(localStorage, DRAFT_KEY);
+    let existingRev = 0;
+    if (rd.ok && rd.value) {
+      try { const p = JSON.parse(rd.value); if (p && Number(p.revision) > 0) existingRev = Number(p.revision); } catch { /* ignore */ }
+    }
+    const nextRev = Math.max(lastKnownRevision, existingRev) + 1;
+    const tomb = { schemaVersion: DRAFT_SCHEMA_VERSION, cleared: true, revision: nextRev, writerId: WRITER_ID, updatedAt: Date.now(), baseSeedHash: currentSeedHash };
+    const text = JSON.stringify(tomb);
+    const wr = safeSetItem(localStorage, DRAFT_KEY, text);
+    if (!wr.ok) {
+      const rm = safeRemoveItem(localStorage, DRAFT_KEY);
+      if (rm.ok) {
+        lastSeenRawFromStorage = null;
+        lastKnownRevision = nextRev;
+        return { ok: true, mode: 'remove', revision: nextRev };
+      }
+      return { ok: false, error: wr.error };
+    }
+    lastKnownRevision = nextRev;
+    lastSeenRawFromStorage = text;
+    return { ok: true, mode: 'tombstone', revision: nextRev };
   }
 
-  // 属性修改或拖动后重开同一详情（同时恢复详情与画布滚动位置）
-  try {
-    const reopen = sessionStorage.getItem('ekf.tree.reopen');
-    const savedScroll = sessionStorage.getItem('ekf.tree.reopenScroll');
-    const savedViewport = sessionStorage.getItem('ekf.tree.reopenViewport');
-    sessionStorage.removeItem('ekf.tree.reopen');
-    sessionStorage.removeItem('ekf.tree.reopenScroll');
-    sessionStorage.removeItem('ekf.tree.reopenViewport');
-    if (reopen && details.has(reopen)) {
-      openDetail(reopen);
-      if (savedScroll !== null) detailBody.scrollTop = Number(savedScroll) || 0;
+  function replaceSeedContents(content) {
+    const next = normalizeSeed(cloneData(isPlainObject(content) ? content : {}));
+    Object.keys(seed).forEach((key) => { delete seed[key]; });
+    Object.keys(next).forEach((key) => { seed[key] = next[key]; });
+  }
+  function applyEnvelopeToMemory(env) {
+    replaceSeedContents(env.content);
+    Object.keys(manualPositions).forEach((key) => { delete manualPositions[key]; });
+    if (isPlainObject(env.manualPositions)) Object.assign(manualPositions, cloneData(env.manualPositions));
+    draftGates.length = 0;
+    arr(env.draftGates).filter(isPlainObject).forEach((dg) => {
+      const copy = cloneData(dg);
+      if (!copy.uid) copy.uid = makeUid('gate');
+      if (!Array.isArray(copy.inputs)) copy.inputs = [];
+      draftGates.push(copy);
+    });
+    draftConds.length = 0;
+    arr(env.draftConds).filter((dc) => isPlainObject(dc) && isPlainObject(dc.cond)).forEach((dc) => {
+      const copy = cloneData(dc);
+      if (!copy.uid) copy.uid = makeUid('c');
+      draftConds.push(copy);
+    });
+    baseSeedHash = typeof env.baseSeedHash === 'string' && env.baseSeedHash ? env.baseSeedHash : currentSeedHash;
+    hasDraftInMemory = true;
+    quarantineState = null;
+    lastSaveError = null;
+    dirty = false;
+    multiTabConflict = null;
+  }
+  function resetMemoryToOfficialSeed() {
+    replaceSeedContents(RAW_SEED);
+    Object.keys(manualPositions).forEach((k) => { delete manualPositions[k]; });
+    draftGates.length = 0;
+    draftConds.length = 0;
+    baseSeedHash = currentSeedHash;
+    dirty = false;
+    lastSaveError = null;
+    lastSavedAt = null;
+    hasDraftInMemory = false;
+    legacyDraftNotice = false;
+    seedMismatchActive = false;
+    quarantineState = null;
+    multiTabConflict = null;
+    lastStatusOverride = '';
+  }
+  function resetToOfficialAndTombstone(statusText) {
+    cancelSaveTimer();
+    const wr = writeClearTombstone();
+    resetMemoryToOfficialSeed();
+    refreshView({ detailId: null });
+    lastStatusOverride = wr.ok ? statusText : `${statusText}（存储写入受限，已先在内存恢复正式种子；旧存储清除失败）`;
+    updateDraftStatus();
+    renderNotices();
+    return wr.ok;
+  }
+
+  document.getElementById('clear-draft')?.addEventListener('click', () => {
+    const rd = safeGetItem(localStorage, DRAFT_KEY);
+    let storedHasDraft = false;
+    if (rd.ok && typeof rd.value === 'string' && rd.value) {
+      try { const p = JSON.parse(rd.value); storedHasDraft = Boolean(p && typeof p === 'object' && p.cleared !== true && p.content); }
+      catch { storedHasDraft = true; }
     }
-    if (savedViewport) {
-      const pos = JSON.parse(savedViewport);
-      viewport.scrollLeft = Number(pos.left) || 0;
-      viewport.scrollTop = Number(pos.top) || 0;
+    if (!hasDraftInMemory && !dirty && !quarantineState && !storedHasDraft) { window.alert('当前没有本地草稿。'); return; }
+    if (!window.confirm('确定放弃本地草稿，重新读取正式种子吗？')) return;
+    resetToOfficialAndTombstone('已清除本地草稿，当前为正式种子');
+  });
+
+  function formatTimeHMS(ts) {
+    const d = new Date(ts);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+  function updateDraftStatus() {
+    if (!draftStatusEl) return;
+    let text;
+    if (quarantineState) {
+      text = `草稿已隔离保护：当前显示正式种子${dirty ? '，有暂存内存更改未写入原草稿' : ''}（可下载原始草稿备份或恢复正式种子）`;
+    } else if (multiTabConflict) {
+      text = '多标签冲突：本地有未保存更改，未覆盖另一标签版本（更改仍在当前页面内存中）';
+    } else if (lastSaveError) {
+      const errName = lastSaveError.name && lastSaveError.name !== 'Error' ? lastSaveError.name : (lastSaveError.message || '写入失败');
+      text = `保存失败（草稿未落盘）：更改仍在当前页面内存中（${errName}）· 可点「重试保存草稿」或导出`;
+    } else if (dirty || saveTimer) {
+      text = `未保存更改（编辑中，约0.4秒后自动保存）· ${seedMismatchActive ? '本地草稿分支' : '本地草稿'}`;
+    } else if (lastStatusOverride) {
+      text = lastStatusOverride;
+    } else if (hasDraftInMemory) {
+      if (legacyDraftNotice) {
+        text = '已载入本地草稿（旧版草稿已迁移，下次保存自动升级格式）· 点「导出 JS」覆盖 content/ekf-content.js';
+      } else if (lastSavedAt) {
+        text = `已保存 ${formatTimeHMS(lastSavedAt)}（修订 ${lastKnownRevision}） · 本地草稿已落盘 · 点「导出 JS」覆盖 content/ekf-content.js`;
+      } else {
+        text = `已载入本地草稿（修订 ${lastKnownRevision}） · 点「导出 JS」覆盖 content/ekf-content.js`;
+      }
+    } else {
+      text = '数据源：content/ekf-content.js（正式种子）';
     }
-  } catch { /* ignore */ }
+    if (draftStatusEl.textContent !== text) draftStatusEl.textContent = text;
+  }
+
+  function renderNotices() {
+    const banners = [];
+    if (quarantineState) {
+      banners.push({
+        kind: 'quarantine', level: 'error',
+        msg: `本地草稿存在问题，已自动隔离保护：${quarantineState.reason}。原草稿存储未被自动覆盖，当前先加载正式种子供页面使用。${quarantineState.backupSaved ? '原始字符串已备份到本地备份键。' : '本地备份键写入受限，请点下方按钮下载原始草稿备份。'}`,
+        buttons: [
+          { action: 'download-backup', label: '下载原始草稿备份' },
+          { action: 'recover-seed', label: '恢复正式种子并清除旧草稿' },
+        ],
+      });
+    }
+    if (multiTabConflict) {
+      banners.push({
+        kind: 'conflict', level: 'error',
+        msg: `多标签页草稿冲突：${multiTabConflict.reason || '另一标签页有更新'}。当前页面未保存的修改仍完整保留在内存中，未静默覆盖。`,
+        buttons: [
+          { action: 'conflict-load', label: '载入另一标签版本' },
+          { action: 'conflict-overwrite', label: '确认用当前页面版本覆盖' },
+        ],
+      });
+    }
+    if (seedMismatchActive) {
+      banners.push({
+        kind: 'seed-mismatch', level: 'warn',
+        msg: '正式种子 content/ekf-content.js 已发生变化，与当前本地草稿记录的基线不一致。当前正在查看本地草稿分支而非新正式种子，草稿与手动排布尚未丢弃。',
+        buttons: [
+          { action: 'seed-keep-draft', label: '继续使用草稿（设为新基线）' },
+          { action: 'seed-use-official', label: '改用正式种子（尽量保留手动排布位置）' },
+        ],
+      });
+    }
+    if (lastSaveError && !quarantineState) {
+      const errText = lastSaveError.message || lastSaveError.name || String(lastSaveError);
+      banners.push({
+        kind: 'save-error', level: 'error',
+        msg: `保存失败：草稿未能写入本地存储，更改仍在当前页面内存中（${errText}）。恢复存储后可重试保存，或直接导出备份。`,
+        buttons: [{ action: 'retry-save', label: '重试保存草稿' }],
+      });
+    } else if (legacyDraftNotice && !quarantineState && !multiTabConflict) {
+      banners.push({
+        kind: 'legacy', level: 'info',
+        msg: '已载入旧版本地草稿：手动排布位置（manualPositions）、草稿与门与浮动条件均已完整保留；首次保存后会自动升级为新版草稿格式。',
+        buttons: [],
+      });
+    }
+    const html = banners.map((b) => `<div class="draft-banner draft-banner--${b.level}" data-banner-kind="${esc(b.kind)}" role="status"><span class="draft-banner__msg">${esc(b.msg)}</span><div class="draft-banner__actions">${b.buttons.map((btn) => `<button type="button" data-draft-action="${esc(btn.action)}">${esc(btn.label)}</button>`).join('')}</div></div>`).join('');
+    if (noticesEl.getAttribute('data-rendered') !== html) {
+      noticesEl.innerHTML = html;
+      noticesEl.setAttribute('data-rendered', html);
+      syncDetailTop();
+    }
+  }
+
+  function handleDraftAction(action) {
+    if (action === 'download-backup') {
+      if (!quarantineState) return;
+      let isJson = false;
+      try { JSON.parse(quarantineState.raw); isJson = true; } catch { isJson = false; }
+      downloadFile(isJson ? 'ekf-draft-backup.json' : 'ekf-draft-backup.txt', quarantineState.raw, 'text/plain;charset=utf-8');
+      return;
+    }
+    if (action === 'recover-seed') {
+      resetToOfficialAndTombstone('已恢复正式种子并清除旧草稿');
+      return;
+    }
+    if (action === 'retry-save') {
+      saveDraft();
+      return;
+    }
+    if (action === 'seed-keep-draft') {
+      baseSeedHash = currentSeedHash;
+      seedMismatchActive = false;
+      lastStatusOverride = '';
+      dirty = true;
+      saveDraft();
+      updateDraftStatus();
+      renderNotices();
+      return;
+    }
+    if (action === 'seed-use-official') {
+      cancelSaveTimer();
+      replaceSeedContents(RAW_SEED); // 保留 manualPositions（及既有手动坐标）不丢位置
+      baseSeedHash = currentSeedHash;
+      seedMismatchActive = false;
+      hasDraftInMemory = true;
+      dirty = true;
+      lastStatusOverride = '';
+      refreshView({ detailId: activeDetailId });
+      saveDraft();
+      updateDraftStatus();
+      renderNotices();
+      return;
+    }
+    if (action === 'conflict-load') {
+      const rd = safeGetItem(localStorage, DRAFT_KEY);
+      const raw = rd.ok ? rd.value : (multiTabConflict ? multiTabConflict.incomingRaw : null);
+      let parsed = null;
+      if (typeof raw === 'string' && raw) {
+        try { parsed = JSON.parse(raw); } catch { parsed = null; }
+      }
+      cancelSaveTimer();
+      if (raw === null || (parsed && parsed.cleared === true)) {
+        resetMemoryToOfficialSeed();
+        lastKnownRevision = Math.max(lastKnownRevision, parsed && Number(parsed.revision) > 0 ? Number(parsed.revision) : 0);
+        lastSeenRawFromStorage = raw;
+        refreshView({ detailId: null });
+        lastStatusOverride = '已载入另一标签状态（当前为正式种子）';
+        updateDraftStatus();
+        renderNotices();
+        return;
+      }
+      if (parsed && isPlainObject(parsed)) {
+        const check = validateDraftEnvelope(parsed);
+        if (check.ok && !check.tombstone && !auditSeedCodes(parsed.content).length) {
+          applyEnvelopeToMemory(parsed);
+          lastKnownRevision = Number(parsed.revision) > 0 ? Number(parsed.revision) : 0;
+          lastSavedAt = Number(parsed.updatedAt) > 0 ? Number(parsed.updatedAt) : Date.now();
+          lastSeenRawFromStorage = raw;
+          lastSaveError = null;
+          dirty = false;
+          multiTabConflict = null;
+          legacyDraftNotice = false;
+          seedMismatchActive = baseSeedHash !== currentSeedHash;
+          refreshView({ detailId: activeDetailId });
+          updateDraftStatus();
+          renderNotices();
+          return;
+        }
+      }
+      window.alert('无法载入另一标签版本：存储当前不可读或内容无效，本地修改仍保留在内存中。');
+      return;
+    }
+    if (action === 'conflict-overwrite') {
+      cancelSaveTimer();
+      dirty = true;
+      lastStatusOverride = '';
+      saveDraft({ force: true });
+      return;
+    }
+  }
+
+  function onDraftStorageEvent(event) {
+    if (event.key !== DRAFT_KEY && event.key !== null) return;
+    const newRaw = event.key === null ? null : event.newValue;
+    if (newRaw === lastSeenRawFromStorage) return;
+    let parsed = null;
+    let parseOk = true;
+    if (typeof newRaw === 'string' && newRaw) {
+      try { parsed = JSON.parse(newRaw); } catch { parseOk = false; }
+    }
+    if (parsed && isPlainObject(parsed) && parsed.writerId === WRITER_ID) {
+      lastSeenRawFromStorage = newRaw;
+      return;
+    }
+    const isCleared = newRaw === null || (isPlainObject(parsed) && parsed.cleared === true);
+    const incomingRev = parsed && Number(parsed.revision) > 0 ? Number(parsed.revision) : 0;
+    let loadable = isCleared;
+    if (!isCleared && parseOk && isPlainObject(parsed)) {
+      const check = validateDraftEnvelope(parsed);
+      if (check.ok && !check.tombstone && !auditSeedCodes(parsed.content).length) loadable = true;
+    }
+    // 本地有未保存修改或防抖 pending（或隔离标签自身有未落盘修改）时绝不覆盖内存
+    if (dirty || saveTimer || (quarantineState && dirty)) {
+      multiTabConflict = {
+        incomingRaw: newRaw,
+        incomingRevision: incomingRev,
+        isTombstone: isCleared,
+        reason: isCleared ? '另一标签页已清除本地草稿' : '另一标签页写入了草稿变更（含外部旧版无 revision / 低 revision 写入）',
+      };
+      renderNotices();
+      updateDraftStatus();
+      return;
+    }
+    // 外部内容无法安全载入时不更新基准与内存，给用户冲突选择入口，避免后续静默覆盖
+    if (!loadable) {
+      multiTabConflict = {
+        incomingRaw: newRaw,
+        incomingRevision: incomingRev,
+        reason: '另一标签页写入了无法安全自动载入的草稿内容，当前页面内存未改动',
+      };
+      renderNotices();
+      updateDraftStatus();
+      return;
+    }
+    cancelSaveTimer();
+    if (isCleared) {
+      resetMemoryToOfficialSeed();
+      lastKnownRevision = incomingRev;
+      lastStatusOverride = '另一标签页已清除草稿，已同步为正式种子';
+    } else {
+      applyEnvelopeToMemory(parsed);
+      lastKnownRevision = incomingRev;
+      lastSavedAt = Number(parsed.updatedAt) > 0 ? Number(parsed.updatedAt) : null;
+      legacyDraftNotice = false;
+      seedMismatchActive = baseSeedHash !== currentSeedHash;
+      lastStatusOverride = '';
+    }
+    lastSeenRawFromStorage = newRaw;
+    refreshView({ detailId: activeDetailId, rebuildDetail: true, preserveFocus: true });
+    updateDraftStatus();
+    renderNotices();
+  }
+  window.addEventListener('storage', onDraftStorageEvent);
+  window.addEventListener('pagehide', () => { flushDraft(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushDraft(); });
+
+  // 清理旧版整页重载遗留的 sessionStorage 键（全部走安全封装）
+  ['ekf.tree.reopen', 'ekf.tree.reopenScroll', 'ekf.tree.reopenViewport'].forEach((key) => safeRemoveItem(sessionStorage, key));
+
+  window.__EKF_TREE__ = {
+    saveDraft: (opts) => saveDraft(opts),
+    flushDraft: () => flushDraft(),
+    refreshView: (opts) => refreshView(opts),
+    getState: () => ({
+      dirty, lastKnownRevision, writerId: WRITER_ID, baseSeedHash, currentSeedHash,
+      hasDraftInMemory, quarantined: Boolean(quarantineState), seedMismatchActive,
+      manualPositions, draftGates, draftConds, lastSaveError: lastSaveError ? String(lastSaveError.message || lastSaveError) : null,
+    }),
+  };
+
+  refreshView({ detailId: null, rebuildDetail: true, preserveFocus: false });
+  renderNotices();
+  updateDraftStatus();
 })();
