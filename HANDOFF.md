@@ -1,6 +1,6 @@
 # 帝国编年 · 工作交接文档
 
-> 项目：Warhammer-Empire 风格的单页策略界面原型（静态 HTML/CSS/JS，无构建）。
+> 项目：Warhammer-Empire 风格的策略界面原型（HTML/CSS/JS，Rspack 2 多页面构建）。
 > 当前工作区：仓库根目录（`app.js` 与 `content/` 所在目录）。
 > 本文记录截至本次交接的**实际代码状态**，供换对话 / 换环境后继续开发。
 
@@ -22,12 +22,13 @@
 
 ```powershell
 # 在仓库根目录运行
-python -m http.server 4173 --bind 127.0.0.1
+npm ci
+npm run dev
 ```
 
 访问 `http://127.0.0.1:4173/dev.html`（开发，带工作台）或 `http://127.0.0.1:4173/index.html`（玩家，只读种子）。也可以直接双击对应 HTML，但舆图和 `localStorage` 的稳定性不如本地服务。
 
-- 无构建、无 npm 依赖；改完直接刷新。
+- 使用 Node.js 24；`npm run build` 生成 `dist/`，`npm run verify` 检查源码、构建并运行测试。
 - 语法检查：`node --check app.js`。
 - `_dev20/`、`_dev21/` 保留了早期无头浏览器截图与 CDP 测试残留，不参与游戏运行。
 - 仅开发入口（`IS_DEV` 为真时）会在 `app.js` 末尾暴露 `window.__game` 和 `window.__renderAll`，便于调试 / 测试。
@@ -344,6 +345,6 @@ python -m http.server 4173 --bind 127.0.0.1
 - 不要清理 `废案/` 和 `阿尔道夫的政治生态.docx`（docx 的作者姓名元数据已在公开上传前清除）。
 - 本地服务如果挂掉，在仓库根目录运行：
   ```powershell
-  python -m http.server 4173 --bind 127.0.0.1
+  npm run dev
   ```
 - 改完先 `node --check app.js`，再用浏览器检查；`window.__game` / `window.__renderAll` 仅在开发入口可用于调试。

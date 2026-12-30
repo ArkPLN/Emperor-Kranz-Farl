@@ -7,7 +7,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / 'dist'
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 
 INNER_COUNTER_SCRIPT = """

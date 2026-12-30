@@ -3,7 +3,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dist = process.argv.includes('--dist');
+const rootDir = dist ? path.join(repo, 'dist') : repo;
 const HTML_FILES = ['index.html', 'dev.html', 'tree.html'];
 const MAP_FILES = ['assets/map.jpg', 'assets/map-preview.jpg'];
 const MIN_MAP_BYTES = 100 * 1024;
@@ -17,7 +19,7 @@ function stripComments(html) {
 
 function collectScriptFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === '.git' || entry.name === 'node_modules') continue;
+    if (['.git', 'node_modules', 'dist', '.rspack-cache'].includes(entry.name)) continue;
     if (entry.isSymbolicLink()) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
@@ -48,9 +50,19 @@ function isDynamicOrRemote(value) {
 }
 
 // 1. dev.html 同步检查
+if (dist) {
+  for (const file of ['index.html', 'dev.html', 'tree.html', 'content/ekf-content.js', ...MAP_FILES]) {
+    if (!fs.readFileSync(path.join(repo, file)).equals(fs.readFileSync(path.join(rootDir, file)))) {
+      errors.push(`构建文件与原文件内容不同：${file}`);
+    }
+  }
+  for (const file of fs.readdirSync(rootDir, { recursive: true })) {
+    if (file.endsWith('.map')) errors.push(`发布目录包含 Source Map：${file}`);
+  }
+}
 const syncResult = spawnSync(
   process.execPath,
-  [path.join(rootDir, 'scripts', 'sync-dev.mjs'), '--check'],
+  [path.join(repo, 'scripts', 'sync-dev.mjs'), '--check'],
   { cwd: rootDir, encoding: 'utf8' },
 );
 if (syncResult.error || syncResult.status !== 0) {

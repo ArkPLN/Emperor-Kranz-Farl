@@ -10,12 +10,13 @@
 | `index.html` | 玩家入口静态骨架：顶栏、左栏、舆图、右栏、事件/动议窗口、诏令 / 遣使 / 行动 / 军队覆盖页（无工作台） |
 | `dev.html` | 开发入口：在 `index.html` 基础上带工作台 |
 | `content/ekf-content.js` | 正式内容种子 `window.__EKF_CONTENT__`；玩家入口只读，开发入口由 `localStorage` 优先覆盖，工作台「发布」下载后手动覆盖本文件 |
-| `styles.css` | 全部样式（暗色鎏金；单文件，无构建） |
+| `styles.css` | 游戏和工作台样式，由 Rspack 编译 |
+| `rspack.config.ts` | 游戏与路线图两个构建入口，生成三个 HTML 页面及配套资源 |
 | `app.js` | 全部逻辑：数值、条件引擎、效果/事件/动议/诏令/外交/行动、工作台、舆图、通知 |
 | `README.md` | 使用说明与操作 |
 | `tools/render_map.py` | 从 PDF 渲染 `assets/map.jpg` / `map-preview.jpg` |
 
-运行方式：没有构建步骤。`app.js` 是一个 IIFE，入口带 `#workbench` 时为开发模式（`IS_DEV`）。启动时依次执行
+`npm run build` 将脚本和样式编译到 `dist/`，保留相对路径和独立的内容文件。`app.js` 是一个 IIFE，入口带 `#workbench` 时为开发模式（`IS_DEV`）。启动时依次执行
 `renderTierLegend → renderAll → bindPanels → bindLibrarySearch×4（仅开发）→ initWorkbench → initEvents → initMotions → initEdicts → initDiplomacy → initActionEditor → initRoyal → initArmyEditor → initArmy → initMap → initActions → settle()`。
 事件 / 动议 / 诏令 / 遣使的运行时绑定（`bindEventRuntime` 等）两种入口都会执行，只有编辑器部分受 `IS_DEV` 保护。
 

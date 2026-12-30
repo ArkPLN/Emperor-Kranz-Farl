@@ -11,7 +11,7 @@ from socketserver import ThreadingTCPServer
 
 from playwright.sync_api import sync_playwright
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / 'dist'
 CHROME_PATH = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 DRAFT_KEY = 'ekf.tree.draft.v1'
 

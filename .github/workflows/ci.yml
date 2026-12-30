@@ -19,7 +19,11 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7.2.0
         with:
-          node-version: '22'
+          node-version: '24'
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
 
       - name: Set up Python
         uses: actions/setup-python@v7.1.0
@@ -31,8 +35,5 @@ jobs:
           python -m pip install playwright==1.58.0
           python -m playwright install --with-deps chromium
 
-      - name: Run static project checks
-        run: node scripts/check.mjs
-
-      - name: Run automated test suite
-        run: python -m unittest discover -s tests -v
+      - name: Check sources, build and test production files
+        run: npm run verify

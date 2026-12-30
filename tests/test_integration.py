@@ -1,13 +1,15 @@
 import http.server
 import json
 import re
+import shutil
+import tempfile
 import threading
 import unittest
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[1] / 'dist'
 CHROME = Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
 
 
@@ -48,6 +50,18 @@ class SeedRoundTripIntegrationTest(unittest.TestCase):
             raise AssertionError("下载文件不是预期的 ekf-content.js 格式")
         return json.loads(match.group(1))
 
+    def test_offline_entry_points(self):
+        with self.browser.new_context(offline=True) as context:
+            page = context.new_page()
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            for name, ready in [('index', 'document.querySelector(".status")'),
+                                ('dev', 'window.__game'), ('tree', 'window.__EKF_TREE__')]:
+                page.goto((ROOT / f'{name}.html').as_uri())
+                self.assertTrue(page.evaluate(f'Boolean({ready})'), name)
+                self.assertTrue(page.evaluate('Boolean(document.querySelector("link[rel=stylesheet]").sheet)'), name)
+            self.assertEqual(errors, [])
+
     def test_workbench_tree_player_closed_loop_without_reload(self):
         errors = []
         ctx_dev = self.browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True)
@@ -79,18 +93,19 @@ class SeedRoundTripIntegrationTest(unittest.TestCase):
         self.assertTrue(manual_before["manual"])
         self.assertTrue(published_seed["armyTypes"])
 
-        # 新浏览器上下文等价于用户刚覆盖 content/ekf-content.js 后打开路线图
+        # 在独立发布目录中用真实下载文件替换正式内容。
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        release = shutil.copytree(ROOT, Path(tmp.name) / '离线发布')
+        seed = release / 'content' / 'ekf-content.js'
+        shutil.copyfile(published_info.value.path(), seed)
         ctx_tree = self.browser.new_context(viewport={"width": 1440, "height": 900}, accept_downloads=True)
-        ctx_tree.route(
-            "**/content/ekf-content.js",
-            lambda route: route.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=published_js),
-        )
         tree = ctx_tree.new_page()
         tree.on("pageerror", lambda e: errors.append(f"tree: {e}"))
         tree.add_init_script("window.__roundTripAlive = (window.__roundTripAlive || 0) + 1")
         navigations = []
         tree.on("framenavigated", lambda frame: navigations.append(frame.url) if frame == tree.main_frame else None)
-        tree.goto(f"{self.base}/tree.html", wait_until="networkidle")
+        tree.goto((release / 'tree.html').as_uri(), wait_until="networkidle")
         tree.wait_for_selector('g[data-node="effect:FX_INT_ROUNDTRIP"]', state="attached")
         self.assertEqual(len(navigations), 1)
         tree.evaluate("window.__roundTripBeforeEdit = window.__roundTripAlive")
@@ -134,13 +149,10 @@ class SeedRoundTripIntegrationTest(unittest.TestCase):
 
         # 玩家入口加载路线图导出的种子：处理触发事件后，刚连接的效果应自动结算
         ctx_player = self.browser.new_context(viewport={"width": 1440, "height": 900})
-        ctx_player.route(
-            "**/content/ekf-content.js",
-            lambda route: route.fulfill(status=200, content_type="application/javascript; charset=utf-8", body=exported_js),
-        )
+        shutil.copyfile(exported_info.value.path(), seed)
         player = ctx_player.new_page()
         player.on("pageerror", lambda e: errors.append(f"player: {e}"))
-        player.goto(f"{self.base}/index.html", wait_until="networkidle")
+        player.goto((release / 'index.html').as_uri(), wait_until="networkidle")
         player.locator("#status-list").get_by_text("EV_INT_TRIGGER", exact=False).first.wait_for(state="visible")
         player.locator(".event-item").first.click()
         player.wait_for_selector("#event-modal[open]")

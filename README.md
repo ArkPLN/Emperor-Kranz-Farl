@@ -4,6 +4,10 @@
 
 ## 打开
 
+使用 Node.js 24，在仓库根目录运行 `npm ci` 安装依赖，运行 `npm run dev` 启动 Rspack。打开 `http://127.0.0.1:4173/`、`/dev.html` 或 `/tree.html`。工作台和路线图草稿保存在当前浏览器和站点下，切换地址前请导出需要保留的内容。
+
+`npm run build` 生成并检查 `dist/`。运行 `npm run preview` 预览，或复制整个 `dist/` 目录后双击其中的 HTML。目录包含工作台和路线图，分享整个目录会同时提供编辑工具。
+
 **两个入口共用 `app.js`，都可以直接双击打开：**
 
 - **玩家入口**：双击 `index.html`（无工作台、无调试钩子，只读取 `content/ekf-content.js` 的正式内容）。
@@ -13,7 +17,7 @@
 
 1. 打开 `dev.html`，在工作台编辑并保存定义（保存在当前浏览器 `localStorage`）；
 2. 点工作台右上角「发布」，浏览器会下载 `ekf-content.js`；
-3. 用下载的 `ekf-content.js` 覆盖项目中的 `content/ekf-content.js`；
+3. 用下载的 `ekf-content.js` 覆盖项目中的 `content/ekf-content.js`；已发布的副本可以直接替换其中的同名文件。重新构建会清空 `dist/`，请将需要保留的内容同步到源码目录；
 4. 重新打开或刷新 `index.html`，即可看到新内容。
 
 > 定义只存在浏览器 `localStorage` 里，不会直接写进项目文件；必须通过「发布 / 导出」下载后手动覆盖种子文件，玩家入口才能看到。
@@ -164,7 +168,7 @@
 
 ## 工程检查与测试
 
-- `dev.html` 由 `index.html`（含 `<!-- workbench:inject -->` 标记）和 `partials/workbench.html` 生成。改动公共骨架只改 `index.html`，改动工作台面板结构改片段文件，再运行同步脚本。
+- `dev.html` 由 `index.html`（含 `<!-- workbench:inject -->` 标记）和 `partials/workbench.html` 生成。开发服务器和构建命令都会自动同步，提交时一并提交生成的 `dev.html`。
 - 路线图编辑按 400ms 防抖写入本地草稿；顶栏显示「未保存更改 / 已保存 / 保存失败 / 多标签冲突」等真实状态。存储失败不会重载丢稿；损坏草稿会先隔离保护并提供「下载原始草稿备份」与「恢复正式种子」。草稿基线种子变化或另一标签写入新草稿时会显示冲突提示条，由用户明确选择处理方式。
 - 常用命令（在仓库根目录执行）：
 
@@ -174,10 +178,11 @@ node scripts/sync-dev.mjs --check          # 只检查 dev.html 是否同步，�
 node scripts/check.mjs                     # 同步、JS 语法、HTML id/资源引用、地图资源检查
 
 # 运行 Python 浏览器测试（首次需 python -m pip install playwright==1.58.0 和 python -m playwright install chromium）
-python -m unittest discover -s tests -v
+npm run verify                             # 检查源码、构建、检查产物并运行全部测试
+npm test                                   # 直接测试已有的 dist/ 和工程脚本
 ```
 
-测试使用本机 Chrome（存在时）或 Playwright Chromium，自动起本地随机端口服务，并为每个用例创建独立浏览器上下文。CI 在 `.github/workflows/ci.yml` 中运行 `node scripts/check.mjs` 和完整测试集。
+浏览器测试通过本地随机端口和文件协议加载 `dist/`，使用本机 Chrome 或 Playwright Chromium。CI 在 `.github/workflows/ci.yml` 中运行 `npm ci` 和 `npm run verify`。
 
 ## 换地图
 
